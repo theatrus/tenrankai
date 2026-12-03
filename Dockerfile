@@ -5,8 +5,6 @@ FROM rust:1.97.1-bookworm AS builder
 RUN apt-get update && apt-get install -y \
     cmake \
     nasm \
-    ninja-build \
-    meson \
     pkg-config \
     libssl-dev \
     git \
@@ -18,9 +16,9 @@ RUN apt-get update && apt-get install -y \
     libaom-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Build and install libheif from source (need >= 1.23 for libheif-rs)
+# Bookworm ships libheif 1.15; libheif-rs needs 1.17 or later, and 1.23.7 has the latest security fixes
 # Use limited parallelism to avoid OOM during cross-compilation
-RUN git clone --depth 1 --branch v1.23.4 https://github.com/strukturag/libheif.git /tmp/libheif \
+RUN git clone --depth 1 --branch v1.23.7 https://github.com/strukturag/libheif.git /tmp/libheif \
     && cd /tmp/libheif \
     && mkdir build && cd build \
     && cmake .. -DCMAKE_BUILD_TYPE=Release -DWITH_EXAMPLES=OFF \

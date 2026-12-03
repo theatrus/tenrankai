@@ -1116,98 +1116,21 @@ async fn run_server(
             }
         };
 
-        // Initialize galleries for this site
+        site.start_galleries().await;
         for (gallery_name, gallery) in site.galleries().iter() {
-            let gallery_config = gallery.get_config();
-
-            if let Err(e) = gallery.initialize_and_check_version().await {
-                tracing::warn!(
-                    "Failed to initialize gallery '{}' metadata cache: {}",
-                    gallery_name,
-                    e
-                );
-            }
-
-            let metadata_empty = gallery.is_metadata_cache_empty().await;
-            let pregenerate = gallery_config.pregenerate.is_some();
-
-            if metadata_empty {
-                info!(
-                    "Metadata cache for gallery '{}' (site '{}') is empty, triggering initial refresh",
-                    gallery_name, site_name
-                );
-            }
-
-            if metadata_empty || pregenerate || gallery_config.video.is_some() {
-                if pregenerate {
-                    info!(
-                        "Cache pre-generation enabled for gallery '{}' (site '{}')",
-                        gallery_name, site_name
-                    );
-                }
-                if let Err(e) = gallery
-                    .clone()
-                    .refresh_metadata_and_pregenerate_cache(pregenerate)
-                    .await
-                {
-                    tracing::error!(
-                        "Failed to refresh metadata for gallery '{}' (site '{}'): {}",
-                        gallery_name,
-                        site_name,
-                        e
-                    );
-                }
-            }
-
-            if let Some(interval_minutes) = gallery_config.cache_refresh_interval_minutes
-                && interval_minutes > 0
-            {
-                info!(
-                    "Starting background cache refresh for gallery '{}' (site '{}') every {} minutes",
-                    gallery_name, site_name, interval_minutes
-                );
-                Gallery::start_background_cache_refresh(gallery.clone(), interval_minutes);
-            }
-
-            info!(
-                "Starting periodic cache save for gallery '{}' (site '{}')",
-                gallery_name, site_name
-            );
-            Gallery::start_periodic_cache_save(gallery.clone(), 5);
             all_galleries_map.insert(format!("{}:{}", site_name, gallery_name), gallery.clone());
         }
 
-        // Initialize posts managers for this site
-        for (posts_name, posts_manager) in site.posts_managers().iter() {
-            let posts_config = posts_manager.get_config();
-
-            // Initial refresh
-            if let Err(e) = posts_manager.refresh_posts().await {
-                tracing::error!(
-                    "Failed to refresh posts '{}' (site '{}'): {}",
-                    posts_name,
-                    site_name,
-                    e
-                );
-            }
-
-            // Start background refresh if configured
-            if let Some(interval_minutes) = posts_config.refresh_interval_minutes
+        for posts_manager in site.posts_managers().values() {
+            if let Some(interval_minutes) = posts_manager.get_config().refresh_interval_minutes
                 && interval_minutes > 0
             {
-                info!(
-                    "Starting background posts refresh for '{}' (site '{}') every {} minutes",
-                    posts_name, site_name, interval_minutes
-                );
                 posts::PostsManager::start_background_refresh(
                     posts_manager.clone(),
                     interval_minutes,
                 );
             }
         }
-
-        site.rebuild_shortcode_index().await;
-        site.start_shortcode_index_refresh();
 
         site_manager.add_site(site, hostnames.clone()).await;
         info!("Site '{}' ready with hostnames: {:?}", site_name, hostnames);

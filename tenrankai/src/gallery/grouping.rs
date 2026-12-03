@@ -39,6 +39,13 @@ pub fn path_contains_hidden_folder(path: &str) -> bool {
     path.split('/').any(|component| component.starts_with("__"))
 }
 
+pub fn listed_folder(path: &str) -> String {
+    path.split('/')
+        .take_while(|component| !is_hidden_folder(component))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Extract the file extension from a filename (lowercase)
 pub fn get_extension(filename: &str) -> Option<&str> {
     filename
@@ -367,6 +374,15 @@ mod tests {
         assert!(is_hidden_folder("__hidden"));
         assert!(!is_hidden_folder("_folder.md"));
         assert!(!is_hidden_folder("normal"));
+    }
+
+    #[test]
+    fn test_listed_folder() {
+        assert_eq!(listed_folder("photos/__versions"), "photos");
+        assert_eq!(listed_folder("__versions"), "");
+        assert_eq!(listed_folder("a/b/__x/c"), "a/b");
+        assert_eq!(listed_folder("a/b"), "a/b");
+        assert_eq!(listed_folder(""), "");
     }
 
     #[test]

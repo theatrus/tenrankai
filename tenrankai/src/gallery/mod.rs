@@ -114,6 +114,7 @@ impl Gallery {
         let cache_metadata = CacheMetadata {
             version: String::new(), // Empty version will trigger loading in initialize
             last_full_refresh: SystemTime::UNIX_EPOCH,
+            purge_transformed_derivatives: false,
         };
 
         let image_indexer = indexing::ImageIndexer::new(config.image_indexing);
@@ -367,8 +368,9 @@ impl Gallery {
 
         // First refresh metadata
         self.clone().refresh_all_metadata().await?;
+        self.purge_transformed_derivatives_if_pending().await;
 
-        self.metadata_generation.notify_waiters();
+        self.metadata_generation.notify_one();
 
         // Validate preview readiness flags against current cache state
         if self.is_pregeneration_enabled() {
@@ -396,11 +398,6 @@ impl Gallery {
             if let Err(e) = self.save_metadata_cache().await {
                 error!("Failed to save readiness flags: {}", e);
             }
-        }
-
-        // Report format coverage status
-        if let Err(e) = self.report_format_coverage().await {
-            error!("Failed to report format coverage: {}", e);
         }
 
         // Pre-generate missing formats if enabled

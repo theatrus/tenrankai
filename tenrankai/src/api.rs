@@ -614,20 +614,11 @@ pub async fn image_detail_api_handler_for_named(
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
 
-    // Get folder metadata to check permissions
-    let folder_metadata = gallery
-        .read_folder_metadata_full(&parent_path_for_perms)
-        .await;
-
-    // Create permission resolver
-    let resolver = crate::permissions::PermissionResolver::new(
-        &gallery.get_config().permissions,
-        folder_metadata.as_ref().map(|m| &m.config.permissions),
-    );
-
-    // Resolve permissions for the user
     let user = auth.user().map(|u| u.username.as_str());
-    let permissions = resolver.resolve_user_permissions(user).unwrap_or_default();
+    let permissions = gallery
+        .resolve_folder_permissions(&parent_path_for_perms, user)
+        .await
+        .unwrap_or_default();
 
     // If user doesn't have exact date permission, modify the capture date
     if !permissions.can_see_exact_dates
@@ -2731,6 +2722,7 @@ roles = ["viewer"]
                         modification_date: None,
                         color_profile: Some("sRGB".to_string()),
                         preview_ready: true,
+                        transformed: false,
                     },
                 )
                 .await;
@@ -2807,6 +2799,7 @@ roles = ["viewer"]
                         modification_date: None,
                         color_profile: Some("sRGB".to_string()),
                         preview_ready: true,
+                        transformed: false,
                     },
                 )
                 .await;

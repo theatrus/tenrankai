@@ -300,10 +300,14 @@ pub struct GalleryQuery {
 }
 
 // Internal types
+pub(crate) const CACHE_FORMAT_VERSION: &str = "1";
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct CacheMetadata {
     pub version: String,
     pub last_full_refresh: SystemTime,
+    #[serde(default)]
+    pub purge_transformed_derivatives: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -316,6 +320,8 @@ pub(crate) struct ImageMetadata {
     pub color_profile: Option<String>,
     #[serde(default)]
     pub preview_ready: bool,
+    #[serde(default)]
+    pub transformed: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

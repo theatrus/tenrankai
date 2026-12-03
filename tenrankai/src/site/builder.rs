@@ -217,17 +217,7 @@ impl SiteBuilder {
                 );
             }
 
-            let gallery = Arc::new(gallery);
-
-            // Initialize folder cache (mandatory for gallery operations)
-            if let Err(e) = gallery.refresh_folder_cache().await {
-                error!(
-                    "Failed to initialize folder cache for gallery '{}': {}",
-                    gallery_config.name, e
-                );
-            }
-
-            galleries.insert(gallery_config.name.clone(), gallery);
+            galleries.insert(gallery_config.name.clone(), Arc::new(gallery));
         }
 
         Ok(galleries)

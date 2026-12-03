@@ -1,39 +1,17 @@
 use image::{DynamicImage, ImageBuffer, Rgba};
 use std::path::{Path, PathBuf};
 
-/// Load an image from a path, with AVIF support
 fn load_image_with_avif_support(
     path: &Path,
 ) -> Result<DynamicImage, Box<dyn std::error::Error + Send + Sync>> {
-    // First try the standard image::open
-    match image::open(path) {
-        Ok(img) => Ok(img),
-        Err(e) => {
-            #[cfg(feature = "avif")]
-            {
-                // If it fails, check if it's an AVIF file
-                if path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| ext.eq_ignore_ascii_case("avif"))
-                    .unwrap_or(false)
-                {
-                    // Try to load as AVIF
-                    let (img, _info) =
-                        crate::gallery::image_processing::formats::avif::read_avif_info(path)?;
-                    Ok(img)
-                } else {
-                    // Not an AVIF file, return the original error
-                    Err(Box::new(e))
-                }
-            }
-            #[cfg(not(feature = "avif"))]
-            {
-                // AVIF feature not enabled, return the original error
-                Err(Box::new(e))
-            }
-        }
+    let data = std::fs::read(path)?;
+    #[cfg(feature = "avif")]
+    if tenrankai_image::is_avif_format(&data) {
+        let (img, _info) =
+            crate::gallery::image_processing::formats::avif::read_avif_info_from_bytes(&data)?;
+        return Ok(img);
     }
+    Ok(tenrankai_image::decode_oriented(&data)?)
 }
 
 /// Creates a composite preview image from multiple gallery items in a 2x2 grid

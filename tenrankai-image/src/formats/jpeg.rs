@@ -33,6 +33,10 @@ pub fn extract_icc_profile_from_bytes(buffer: &[u8]) -> Option<Vec<u8>> {
                 if pos + 4 < buffer.len() {
                     let segment_length =
                         u16::from_be_bytes([buffer[pos + 2], buffer[pos + 3]]) as usize;
+                    if segment_length < 2 {
+                        pos += 2;
+                        continue;
+                    }
                     if pos + 2 + segment_length <= buffer.len() {
                         let segment_start = pos + 4;
                         let segment_end = pos + 2 + segment_length;

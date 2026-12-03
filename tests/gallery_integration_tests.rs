@@ -866,7 +866,7 @@ async fn test_gallery_download_with_permission() {
     let mut archive = zip::ZipArchive::new(cursor).expect("Should be a valid zip file");
 
     let file_names: Vec<String> = (0..archive.len())
-        .map(|i| archive.by_index(i).unwrap().name().to_string())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
         .collect();
 
     assert!(
@@ -918,7 +918,7 @@ async fn test_gallery_download_zip_file_dates() {
 
     for i in 0..archive.len() {
         let file = archive.by_index(i).unwrap();
-        let file_name = file.name().to_string();
+        let file_name = file.name().unwrap().to_string();
 
         // Verify the date is accessible
         // Note: Files without EXIF capture dates will have the ZIP epoch (1980)

@@ -4,6 +4,8 @@ use image::{DynamicImage, ImageFormat};
 use std::io::{BufReader, Cursor};
 use tokio::runtime::Handle;
 
+pub use tenrankai_image::{ImageSize, OutputFormat};
+
 #[cfg(all(feature = "heif", feature = "avif"))]
 use crate::gallery::image_processing::formats;
 
@@ -89,64 +91,6 @@ impl LoadedImage {
         }
     }
 
-    /// Load an image from disk with all metadata preserved
-    pub fn load(path: &std::path::Path) -> Result<Self, GalleryError> {
-        use std::io::BufReader;
-
-        // First detect the format and extract ICC profile
-        let file = std::fs::File::open(path)?;
-        let buf_reader = BufReader::new(file);
-        let decoder = image::ImageReader::new(buf_reader).with_guessed_format()?;
-        let detected_format = decoder.format();
-
-        // Extract ICC profile based on format
-        let icc_profile = match detected_format {
-            Some(ImageFormat::Jpeg) => {
-                crate::gallery::image_processing::formats::jpeg::extract_icc_profile(path)
-            }
-            Some(ImageFormat::Png) => {
-                crate::gallery::image_processing::formats::png::extract_icc_profile(path)
-            }
-            #[cfg(feature = "avif")]
-            Some(ImageFormat::Avif) => {
-                crate::gallery::image_processing::formats::avif::extract_icc_profile(path)
-            }
-            _ => None,
-        };
-
-        // Load the image with special handling for AVIF
-        #[cfg(feature = "avif")]
-        let (image, avif_info) = if detected_format == Some(ImageFormat::Avif) {
-            // Use our custom AVIF reader to preserve color properties and gain maps
-            match crate::gallery::image_processing::formats::avif::read_avif_info(path) {
-                Ok((img, info)) => (img, Some(info)),
-                Err(e) => {
-                    tracing::debug!(
-                        "Failed to read AVIF with custom reader: {}, falling back",
-                        e
-                    );
-                    (image::open(path)?, None)
-                }
-            }
-        } else {
-            (image::open(path)?, None)
-        };
-
-        #[cfg(not(feature = "avif"))]
-        let image = image::open(path)?;
-
-        Ok(Self {
-            image,
-            icc_profile,
-            #[cfg(feature = "avif")]
-            avif_info,
-            #[cfg(feature = "heif")]
-            heif_info: None,
-            format: detected_format,
-            source_path: path.to_path_buf(),
-        })
-    }
-
     /// Load an image from storage with all metadata preserved.
     ///
     /// This method uses the storage abstraction to load images from either
@@ -173,19 +117,21 @@ impl LoadedImage {
     ///
     /// This is useful when the image data is already in memory (e.g., from storage).
     pub fn load_from_bytes(data: &[u8], source_path_hint: &str) -> Result<Self, GalleryError> {
-        // Check for HEIF/HEIC first since the image crate doesn't recognize it
+        #[cfg(feature = "avif")]
+        if tenrankai_image::is_avif_format(data) {
+            return Self::load_avif_from_bytes(data, source_path_hint);
+        }
+
         #[cfg(feature = "heif")]
         if tenrankai_image::is_heif_format(data) {
             return Self::load_heif_from_bytes(data, source_path_hint);
         }
 
-        // Detect the format from the data
         let cursor = Cursor::new(data);
         let buf_reader = BufReader::new(cursor);
         let decoder = image::ImageReader::new(buf_reader).with_guessed_format()?;
         let detected_format = decoder.format();
 
-        // Extract ICC profile based on format
         let icc_profile = match detected_format {
             Some(ImageFormat::Jpeg) => {
                 crate::gallery::image_processing::formats::jpeg::extract_icc_profile_from_bytes(
@@ -195,48 +141,40 @@ impl LoadedImage {
             Some(ImageFormat::Png) => {
                 crate::gallery::image_processing::formats::png::extract_icc_profile_from_bytes(data)
             }
-            #[cfg(feature = "avif")]
-            Some(ImageFormat::Avif) => {
-                crate::gallery::image_processing::formats::avif_container::extract_icc_profile_from_container(data)
-            }
             _ => None,
         };
 
-        // Load the image with special handling for AVIF
-        #[cfg(feature = "avif")]
-        let (image, avif_info) = if detected_format == Some(ImageFormat::Avif) {
-            // Use our custom AVIF reader to preserve color properties and gain maps
-            match crate::gallery::image_processing::formats::avif::read_avif_info_from_bytes(data) {
-                Ok((img, info)) => (img, Some(info)),
-                Err(e) => {
-                    tracing::debug!(
-                        "Failed to read AVIF with custom reader: {}, falling back",
-                        e
-                    );
-                    // Fall back to standard decoding
-                    match image::load_from_memory(data) {
-                        Ok(img) => (img, None),
-                        Err(e) => {
-                            return Err(GalleryError::ImageError(e));
-                        }
-                    }
-                }
-            }
-        } else {
-            (image::load_from_memory(data)?, None)
-        };
+        Ok(Self {
+            image: tenrankai_image::decode_oriented(data)?,
+            icc_profile,
+            #[cfg(feature = "avif")]
+            avif_info: None,
+            #[cfg(feature = "heif")]
+            heif_info: None,
+            format: detected_format,
+            source_path: std::path::PathBuf::from(source_path_hint),
+        })
+    }
 
-        #[cfg(not(feature = "avif"))]
-        let image = image::load_from_memory(data)?;
+    #[cfg(feature = "avif")]
+    fn load_avif_from_bytes(data: &[u8], source_path_hint: &str) -> Result<Self, GalleryError> {
+        let (image, avif_info) =
+            match crate::gallery::image_processing::formats::avif::read_avif_info_from_bytes(data) {
+                Ok((image, info)) => (image, Some(info)),
+                Err(e) => {
+                    tracing::debug!("libavif failed to read AVIF: {}, falling back", e);
+                    (image::load_from_memory(data)?, None)
+                }
+            };
+        let icc_profile = avif_info.as_ref().and_then(|info| info.icc_profile.clone());
 
         Ok(Self {
             image,
             icc_profile,
-            #[cfg(feature = "avif")]
             avif_info,
             #[cfg(feature = "heif")]
             heif_info: None,
-            format: detected_format,
+            format: Some(ImageFormat::Avif),
             source_path: std::path::PathBuf::from(source_path_hint),
         })
     }
@@ -455,6 +393,15 @@ impl LoadedImage {
         jpeg_quality: u8,
         webp_quality: f32,
     ) -> Result<Vec<u8>, GalleryError> {
+        Ok(self.encode_as(format, jpeg_quality, webp_quality)?)
+    }
+
+    fn encode_as(
+        &self,
+        format: OutputFormat,
+        jpeg_quality: u8,
+        webp_quality: f32,
+    ) -> Result<Vec<u8>, tenrankai_image::ImageError> {
         use crate::gallery::image_processing::formats;
 
         match format {
@@ -557,166 +504,5 @@ impl LoadedImage {
         }
 
         Ok(self.image.crop_imm(x, y, tile_width, tile_height))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OutputFormat {
-    Jpeg,
-    WebP,
-    Png,
-    #[cfg(feature = "avif")]
-    Avif,
-}
-
-impl OutputFormat {
-    /// All supported output formats
-    pub const ALL: &'static [OutputFormat] = &[
-        OutputFormat::Jpeg,
-        OutputFormat::WebP,
-        OutputFormat::Png,
-        #[cfg(feature = "avif")]
-        OutputFormat::Avif,
-    ];
-
-    /// Formats that support transparency
-    pub const TRANSPARENCY_FORMATS: &'static [OutputFormat] = &[
-        OutputFormat::Png,
-        OutputFormat::WebP,
-        #[cfg(feature = "avif")]
-        OutputFormat::Avif,
-    ];
-
-    pub fn extension(&self) -> &'static str {
-        match self {
-            OutputFormat::Jpeg => "jpg",
-            OutputFormat::WebP => "webp",
-            OutputFormat::Png => "png",
-            #[cfg(feature = "avif")]
-            OutputFormat::Avif => "avif",
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn image_format(&self) -> ImageFormat {
-        match self {
-            OutputFormat::Jpeg => ImageFormat::Jpeg,
-            OutputFormat::WebP => ImageFormat::WebP,
-            OutputFormat::Png => ImageFormat::Png,
-            #[cfg(feature = "avif")]
-            OutputFormat::Avif => ImageFormat::Avif,
-        }
-    }
-
-    pub fn mime_type(&self) -> &'static str {
-        match self {
-            OutputFormat::Jpeg => "image/jpeg",
-            OutputFormat::WebP => "image/webp",
-            OutputFormat::Png => "image/png",
-            #[cfg(feature = "avif")]
-            OutputFormat::Avif => "image/avif",
-        }
-    }
-
-    /// Determine output format from Accept header
-    /// Used for content negotiation with browser support detection
-    pub fn from_accept_header(accept_header: &str) -> OutputFormat {
-        // Check browser support in priority order (best quality first)
-        #[cfg(feature = "avif")]
-        if accept_header.contains("image/avif") {
-            return OutputFormat::Avif;
-        }
-
-        if accept_header.contains("image/webp") {
-            OutputFormat::WebP
-        } else {
-            OutputFormat::Jpeg
-        }
-    }
-
-    /// Determine output format from file extension
-    pub fn from_file_extension(path: &str) -> Option<OutputFormat> {
-        let extension = path.rsplit('.').next()?.to_lowercase();
-        match extension.as_str() {
-            "jpg" | "jpeg" => Some(OutputFormat::Jpeg),
-            "webp" => Some(OutputFormat::WebP),
-            "png" => Some(OutputFormat::Png),
-            #[cfg(feature = "avif")]
-            "avif" => Some(OutputFormat::Avif),
-            _ => None,
-        }
-    }
-
-    /// Check if this format supports transparency (alpha channel)
-    pub fn supports_transparency(&self) -> bool {
-        Self::TRANSPARENCY_FORMATS.contains(self)
-    }
-
-    /// Get the quality range for this format (min, max)
-    pub fn quality_range(&self) -> (f32, f32) {
-        match self {
-            OutputFormat::Jpeg => (1.0, 100.0),
-            OutputFormat::WebP => (0.0, 100.0),
-            OutputFormat::Png => (0.0, 9.0), // PNG compression level
-            #[cfg(feature = "avif")]
-            OutputFormat::Avif => (0.0, 63.0), // AVIF quality parameter range
-        }
-    }
-
-    /// Get the default quality for this format
-    pub fn default_quality(&self) -> f32 {
-        match self {
-            OutputFormat::Jpeg => 85.0,
-            OutputFormat::WebP => 85.0,
-            OutputFormat::Png => 6.0, // PNG compression level
-            #[cfg(feature = "avif")]
-            OutputFormat::Avif => 50.0,
-        }
-    }
-
-    /// Check if quality parameter applies to this format
-    pub fn uses_quality(&self) -> bool {
-        match self {
-            OutputFormat::Jpeg | OutputFormat::WebP => true,
-            OutputFormat::Png => false, // PNG uses compression level, not quality
-            #[cfg(feature = "avif")]
-            OutputFormat::Avif => true,
-        }
-    }
-
-    /// Get display name for this format (for UI/logging)
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            OutputFormat::Jpeg => "JPEG",
-            OutputFormat::WebP => "WebP",
-            OutputFormat::Png => "PNG",
-            #[cfg(feature = "avif")]
-            OutputFormat::Avif => "AVIF",
-        }
-    }
-
-    /// Check if this format should be used based on source format
-    /// PNG sources should stay PNG to preserve transparency
-    pub fn should_preserve_source_format(source_path: &str) -> bool {
-        source_path.to_lowercase().ends_with(".png")
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ImageSize {
-    pub width: u32,
-    pub height: u32,
-}
-
-impl ImageSize {
-    pub fn new(width: u32, height: u32) -> Self {
-        Self { width, height }
-    }
-
-    pub fn with_multiplier(&self, multiplier: u32) -> Self {
-        Self {
-            width: self.width * multiplier,
-            height: self.height * multiplier,
-        }
     }
 }

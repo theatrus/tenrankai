@@ -12,10 +12,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Fetch git dependencies (libavif/libavif-sys) with the system git CLI instead
-  # of libgit2. Avoids intermittent macOS "SecureTransport error: connection
-  # closed via error" failures from the libgit2 fetch backend.
-  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
 
 jobs:
   video:
@@ -63,11 +59,11 @@ jobs:
       run: |
         sudo apt-get update
         # Build tools for AVIF
-        sudo apt-get install -y nasm ninja-build meson cmake pkg-config
+        sudo apt-get install -y nasm cmake pkg-config
         # libheif dependencies
         sudo apt-get install -y libde265-dev libx265-dev libaom-dev
-        # Build libheif from source (need >= 1.23 for libheif-rs)
-        git clone --depth 1 --branch v1.23.4 https://github.com/strukturag/libheif.git /tmp/libheif
+        # Ubuntu 22.04 ships libheif 1.12; libheif-rs needs 1.17 or later
+        git clone --depth 1 --branch v1.23.7 https://github.com/strukturag/libheif.git /tmp/libheif
         cd /tmp/libheif
         mkdir build && cd build
         cmake .. -DCMAKE_BUILD_TYPE=Release -DWITH_EXAMPLES=OFF
@@ -80,7 +76,7 @@ jobs:
     - name: Install build dependencies (macOS)
       if: matrix.os == 'macos-latest'
       run: |
-        brew install nasm meson libheif
+        brew install nasm libheif
 
     - name: Setup Node.js
       uses: actions/setup-node@v7

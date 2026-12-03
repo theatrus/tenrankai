@@ -623,17 +623,7 @@ impl Gallery {
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
 
-        // Get folder metadata to check permissions
-        let folder_metadata = self.read_folder_metadata_full(&parent_path).await;
-
-        // Create permission resolver
-        let resolver = crate::permissions::PermissionResolver::new(
-            &self.config.permissions,
-            folder_metadata.as_ref().map(|m| &m.config.permissions),
-        );
-
-        // Resolve permissions for the user
-        let permissions = match resolver.resolve_user_permissions(user) {
+        let permissions = match self.resolve_folder_permissions(&parent_path, user).await {
             Ok(perms) => perms,
             Err(_) => {
                 // On error, use most restrictive permissions
@@ -891,13 +881,29 @@ impl Gallery {
             return cached.metadata;
         }
 
-        // Cache miss - this should not happen after startup
-        // Return None (no special permissions/metadata for this folder)
-        tracing::debug!(
-            "Folder metadata cache miss for '{}' - using default permissions",
-            folder_path
-        );
+        tracing::debug!("Folder metadata cache miss for '{}'", folder_path);
         None
+    }
+
+    pub(crate) async fn resolve_folder_permissions(
+        &self,
+        folder_path: &str,
+        user: Option<&str>,
+    ) -> Result<crate::permissions::RolePermissions, crate::permissions::PermissionError> {
+        let folder = super::grouping::listed_folder(folder_path);
+        let cache = self.folder_cache.read_all().await;
+        let Some(cached) = cache.get(&folder) else {
+            debug!(
+                "Folder '{}' is not in the folder cache; denying access",
+                folder
+            );
+            return Ok(crate::permissions::RolePermissions::default());
+        };
+        crate::permissions::PermissionResolver::new(
+            &self.config.permissions,
+            cached.metadata.as_ref().map(|m| &m.config.permissions),
+        )
+        .resolve_user_permissions(user)
     }
 
     /// Get the full cached folder data (metadata, contents, counts, previews)
@@ -1232,6 +1238,54 @@ mod tests {
                 .description_markdown
                 .contains("Just markdown content.")
         );
+    }
+
+    #[tokio::test]
+    async fn test_folder_permissions_deny_unknown_and_follow_listed_parent() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = crate::GallerySystemConfig {
+            name: "test".to_string(),
+            source_directory: temp_dir.path().to_string_lossy().to_string(),
+            ..Default::default()
+        };
+        let source_storage = create_test_storage_from_path(temp_dir.path());
+        let cache_storage = create_test_storage(&config.cache_directory);
+        let gallery = Gallery::new(config, source_storage, cache_storage);
+
+        for dir in ["public/__versions", "private/__versions"] {
+            let dir = temp_dir.path().join(dir);
+            fs::create_dir_all(&dir).await.unwrap();
+            fs::write(dir.join("a.jpg"), b"x").await.unwrap();
+            fs::write(dir.parent().unwrap().join("a.jpg"), b"x")
+                .await
+                .unwrap();
+        }
+        fs::write(
+            temp_dir.path().join("private/_folder.md"),
+            "+++\n[permissions]\npublic_role = \"none\"\n+++\n",
+        )
+        .await
+        .unwrap();
+
+        let can_view = |path: &'static str| {
+            let gallery = &gallery;
+            async move {
+                gallery
+                    .resolve_folder_permissions(path, None)
+                    .await
+                    .unwrap()
+                    .can_view
+            }
+        };
+
+        assert!(!can_view("public").await, "unscanned folders are denied");
+
+        gallery.refresh_folder_cache().await.unwrap();
+        assert!(can_view("public").await);
+        assert!(can_view("public/__versions").await);
+        assert!(!can_view("private").await);
+        assert!(!can_view("private/__versions").await);
+        assert!(!can_view("missing").await);
     }
 }
 

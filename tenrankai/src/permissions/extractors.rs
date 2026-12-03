@@ -86,31 +86,20 @@ async fn resolve_permissions(
         .get(&gallery_name)
         .ok_or((StatusCode::NOT_FOUND, "Gallery not found"))?;
 
-    // Get folder config if path is not empty
-    let folder_config = if !path.is_empty() {
-        gallery
-            .read_folder_metadata_full(&path)
-            .await
-            .map(|meta| meta.config)
+    let permissions = if path.is_empty() {
+        PermissionResolver::new(&gallery.config.permissions, None)
+            .resolve_user_permissions(username.as_deref())
     } else {
-        None
-    };
-
-    // Use gallery's permission config directly (no per-request merging)
-    let resolver = PermissionResolver::new(
-        &gallery.config.permissions,
-        folder_config.as_ref().map(|fc| &fc.permissions),
-    );
-
-    // Resolve permissions
-    let permissions = resolver
-        .resolve_user_permissions(username.as_deref())
-        .map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to resolve permissions",
-            )
-        })?;
+        gallery
+            .resolve_folder_permissions(&path, username.as_deref())
+            .await
+    }
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to resolve permissions",
+        )
+    })?;
 
     Ok(UserPermissions {
         username,
@@ -373,24 +362,12 @@ pub async fn resolve_permissions_for_path(
         crate::permissions::PermissionError::RoleNotFound("Gallery not found".to_string()),
     )?;
 
-    // Get folder config if path is not empty
-    let folder_config = if !path.is_empty() {
-        gallery
-            .read_folder_metadata_full(path)
-            .await
-            .map(|meta| meta.config)
+    let permissions = if path.is_empty() {
+        PermissionResolver::new(&gallery.config.permissions, None)
+            .resolve_user_permissions(username)?
     } else {
-        None
+        gallery.resolve_folder_permissions(path, username).await?
     };
-
-    // Use gallery's permission config directly (no per-request merging)
-    let resolver = PermissionResolver::new(
-        &gallery.config.permissions,
-        folder_config.as_ref().map(|fc| &fc.permissions),
-    );
-
-    // Resolve permissions
-    let permissions = resolver.resolve_user_permissions(username)?;
 
     Ok(UserPermissions {
         username: username.map(String::from),

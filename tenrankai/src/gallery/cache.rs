@@ -120,7 +120,7 @@ pub struct CacheFile {
 
 impl Gallery {
     pub async fn initialize_and_check_version(&self) -> Result<(), super::GalleryError> {
-        let current_version = env!("CARGO_PKG_VERSION");
+        let current_version = super::types::CACHE_FORMAT_VERSION;
 
         // Load image metadata cache from storage
         if let Err(e) = self.image_cache.load(&self.cache_storage).await {
@@ -132,7 +132,7 @@ impl Gallery {
             warn!("Failed to load folder metadata cache: {}", e);
         }
 
-        // Disabling video changes discovery even when the binary version has
+        // Disabling video changes discovery even when the cache format has
         // not changed. Do not restore video entries from the previous config.
         let disabled_video_cached = if self.config.video.is_none() {
             let image_video = self
@@ -182,25 +182,11 @@ impl Gallery {
             let mut metadata = self.cache_metadata.write().await;
             metadata.version = current_version.to_string();
             metadata.last_full_refresh = std::time::SystemTime::now();
+            metadata.purge_transformed_derivatives = true;
             drop(metadata);
 
-            // Save the updated cache metadata
             self.save_cache_metadata().await?;
-
-            // Pre-populate folder metadata cache for fast initial page loads
-            info!("Pre-populating folder metadata cache...");
-            if let Err(e) = self.refresh_folder_metadata().await {
-                warn!("Failed to pre-populate folder metadata cache: {}", e);
-            }
         } else {
-            // Check if folder cache is empty (cache file might not have existed)
-            if self.folder_cache.is_empty().await {
-                info!("Folder cache is empty, pre-populating...");
-                if let Err(e) = self.refresh_folder_metadata().await {
-                    warn!("Failed to pre-populate folder metadata cache: {}", e);
-                }
-            }
-            // Build the indexer from the existing cache
             let all_paths: Vec<String> = {
                 let cache = self.image_cache.read_all().await;
                 cache.keys().cloned().collect()
@@ -229,34 +215,54 @@ impl Gallery {
         Ok(())
     }
 
-    pub fn start_background_cache_refresh(gallery: super::SharedGallery, interval_minutes: u64) {
-        let shutdown_token = gallery.shutdown_token.clone();
+    /// Rescan the source now and then every `cache_refresh_interval_minutes`,
+    /// one rescan at a time, and save dirty caches every five minutes.
+    pub fn start_background_tasks(self: &super::SharedGallery) {
+        let gallery = self.clone();
+        let period = self
+            .config
+            .cache_refresh_interval_minutes
+            .filter(|minutes| *minutes > 0)
+            .map(|minutes| std::time::Duration::from_secs(minutes * 60));
         tokio::spawn(async move {
-            let mut interval =
-                tokio::time::interval(tokio::time::Duration::from_secs(interval_minutes * 60));
-            interval.tick().await; // Skip the first immediate tick
-
-            loop {
+            let shutdown_token = gallery.shutdown_token.clone();
+            if gallery.folder_cache.is_empty().await {
+                info!(
+                    "Folder cache for gallery '{}' is empty; scanning folders",
+                    gallery.config.name
+                );
                 tokio::select! {
-                    _ = shutdown_token.cancelled() => {
-                        info!("Background cache refresh task shutting down");
-                        break;
-                    }
-                    _ = interval.tick() => {
-                        info!("Starting scheduled metadata cache refresh");
-
-                        let pregenerate = gallery.config.pregenerate.is_some();
-                        if let Err(e) = gallery
-                            .clone()
-                            .refresh_metadata_and_pregenerate_cache(pregenerate)
-                            .await
-                        {
-                            error!("Failed to refresh metadata cache: {}", e);
-                        }
+                    _ = shutdown_token.cancelled() => return,
+                    result = gallery.refresh_folder_metadata() => match result {
+                        Ok(()) => gallery.metadata_generation.notify_one(),
+                        Err(e) => warn!(
+                            "Failed to scan folders for gallery '{}': {}",
+                            gallery.config.name, e
+                        ),
                     }
                 }
             }
+            loop {
+                let pregenerate = gallery.is_pregeneration_enabled();
+                tokio::select! {
+                    _ = shutdown_token.cancelled() => break,
+                    result = gallery.clone().refresh_metadata_and_pregenerate_cache(pregenerate) => {
+                        if let Err(e) = result {
+                            error!(
+                                "Failed to refresh metadata for gallery '{}': {}",
+                                gallery.config.name, e
+                            );
+                        }
+                    }
+                }
+                let Some(period) = period else { break };
+                tokio::select! {
+                    _ = shutdown_token.cancelled() => break,
+                    _ = tokio::time::sleep(period) => {}
+                }
+            }
         });
+        Self::start_periodic_cache_save(self.clone(), 5);
     }
 
     pub fn start_periodic_cache_save(gallery: super::SharedGallery, interval_minutes: u64) {
@@ -315,6 +321,64 @@ impl Gallery {
         }
 
         Ok(())
+    }
+
+    pub(crate) async fn purge_transformed_derivatives_if_pending(&self) {
+        if !self
+            .cache_metadata
+            .read()
+            .await
+            .purge_transformed_derivatives
+        {
+            return;
+        }
+        let paths: Vec<String> = self
+            .image_cache
+            .read_all()
+            .await
+            .iter()
+            .filter(|(_, metadata)| metadata.transformed)
+            .map(|(path, _)| path.clone())
+            .collect();
+        if !paths.is_empty() {
+            let entries = match self.list_cache_entries().await {
+                Ok(entries) => entries,
+                Err(e) => {
+                    warn!(
+                        "Failed to list cache for gallery '{}'; will retry purge of rotated images: {}",
+                        self.config.name, e
+                    );
+                    return;
+                }
+            };
+            let composite_prefix = format!("composite_{}_", self.config.name);
+            let composites: Vec<String> = entries
+                .iter()
+                .filter(|entry| entry.path.starts_with(&composite_prefix))
+                .map(|entry| entry.path.clone())
+                .collect();
+            let (matched, _) = self.partition_cache_files(entries, &paths, ImageSize::ALL, true);
+            let removed = self.delete_cache_files(matched).await.len();
+            for path in &composites {
+                if let Err(e) = self.cache_storage.delete(path).await {
+                    warn!("Failed to delete composite {}: {}", path, e);
+                }
+            }
+            info!(
+                "Gallery '{}': removed {} cached files for {} rotated or cropped images and {} composites",
+                self.config.name,
+                removed,
+                paths.len(),
+                composites.len()
+            );
+        }
+        self.cache_metadata
+            .write()
+            .await
+            .purge_transformed_derivatives = false;
+        if let Err(e) = self.save_cache_metadata().await {
+            warn!("Failed to save cache metadata: {}", e);
+        }
     }
 
     pub(crate) async fn save_cache_metadata(&self) -> Result<(), super::GalleryError> {
@@ -609,16 +673,6 @@ impl Gallery {
             return Ok(());
         }
 
-        // Check if source image exists using storage
-        if !self
-            .source_storage
-            .exists(relative_path)
-            .await
-            .unwrap_or(false)
-        {
-            return Ok(());
-        }
-
         let sizes = self.get_pregenerate_sizes();
         let allowed_formats = self.get_pregenerate_formats();
 
@@ -657,7 +711,13 @@ impl Gallery {
             }
         }
 
-        if variants.is_empty() {
+        if variants.is_empty()
+            || !self
+                .source_storage
+                .exists(relative_path)
+                .await
+                .unwrap_or(false)
+        {
             return Ok(());
         }
 
@@ -857,7 +917,7 @@ impl Gallery {
                             }
 
                             let count = completed.fetch_add(1, Ordering::Relaxed) + 1;
-                            if count.is_multiple_of(10) || count == total_images {
+                            if count.is_multiple_of(1000) || count == total_images {
                                 info!("Pre-generated cache for {}/{} images", count, total_images);
                             }
                         }
@@ -1454,6 +1514,7 @@ mod tests {
                     modification_date: None,
                     color_profile: None,
                     preview_ready: false,
+                    transformed: false,
                 },
             )
             .await;
@@ -1598,6 +1659,92 @@ Hidden folder
     }
 
     #[tokio::test]
+    async fn test_rotated_images_get_rotated_dimensions_and_purged_derivatives() {
+        use tempfile::TempDir;
+
+        fn jpeg(orientation: Option<u16>) -> Vec<u8> {
+            let source = image::RgbImage::from_pixel(64, 32, image::Rgb([200, 30, 30]));
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+                .encode_image(&source)
+                .unwrap();
+            let Some(orientation) = orientation else {
+                return jpeg;
+            };
+            let mut app1 = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
+            app1.extend_from_slice(&orientation.to_be_bytes());
+            app1.extend_from_slice(&[0; 6]);
+            let mut out = jpeg[..2].to_vec();
+            out.extend_from_slice(&[0xff, 0xe1]);
+            out.extend_from_slice(&((app1.len() + 2) as u16).to_be_bytes());
+            out.extend_from_slice(&app1);
+            out.extend_from_slice(&jpeg[2..]);
+            out
+        }
+
+        let temp_dir = TempDir::new().unwrap();
+        let source_dir = temp_dir.path().join("photos");
+        let cache_dir = temp_dir.path().join("cache");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        std::fs::write(source_dir.join("upright.jpg"), jpeg(None)).unwrap();
+        std::fs::write(source_dir.join("rotated.jpg"), jpeg(Some(6))).unwrap();
+
+        let config = crate::GallerySystemConfig {
+            name: "test".to_string(),
+            source_directory: source_dir.to_string_lossy().to_string(),
+            cache_directory: cache_dir.to_string_lossy().to_string(),
+            ..Default::default()
+        };
+        let source_storage = create_test_storage_from_path(&source_dir);
+        let cache_storage = create_test_storage_from_path(&cache_dir);
+        let gallery = Gallery::new(config, source_storage, cache_storage);
+
+        gallery.refresh_all_metadata().await.unwrap();
+        {
+            let cache = gallery.image_cache.read_all().await;
+            assert_eq!(cache["upright.jpg"].dimensions, (64, 32));
+            assert!(!cache["upright.jpg"].transformed);
+            assert_eq!(cache["rotated.jpg"].dimensions, (32, 64));
+            assert!(cache["rotated.jpg"].transformed);
+        }
+
+        let derivative =
+            |path: &str| gallery.generate_cache_filename(path, "thumbnail", "jpg", false);
+        let composite = "composite_test_root.jpg";
+        for file in [
+            derivative("upright.jpg"),
+            derivative("rotated.jpg"),
+            composite.to_string(),
+        ] {
+            std::fs::write(cache_dir.join(file), b"x").unwrap();
+        }
+
+        gallery.purge_transformed_derivatives_if_pending().await;
+        assert!(
+            cache_dir.join(derivative("rotated.jpg")).exists(),
+            "no purge unless pending"
+        );
+
+        gallery
+            .cache_metadata
+            .write()
+            .await
+            .purge_transformed_derivatives = true;
+        gallery.purge_transformed_derivatives_if_pending().await;
+        assert!(cache_dir.join(derivative("upright.jpg")).exists());
+        assert!(!cache_dir.join(derivative("rotated.jpg")).exists());
+        assert!(!cache_dir.join(composite).exists());
+        assert!(
+            !gallery
+                .cache_metadata
+                .read()
+                .await
+                .purge_transformed_derivatives
+        );
+    }
+
+    #[tokio::test]
     async fn test_remove_stale_metadata_entries() {
         use super::super::ImageMetadata;
         use tempfile::TempDir;
@@ -1631,6 +1778,7 @@ Hidden folder
             modification_date: None,
             color_profile: None,
             preview_ready: false,
+            transformed: false,
         };
 
         {
@@ -1691,6 +1839,7 @@ Hidden folder
             modification_date: None,
             color_profile: None,
             preview_ready: false,
+            transformed: false,
         };
 
         {
@@ -1802,6 +1951,7 @@ Hidden folder
             modification_date: None,
             color_profile: None,
             preview_ready: false,
+            transformed: false,
         };
 
         {
@@ -1901,6 +2051,7 @@ Hidden folder
             modification_date: None,
             color_profile: None,
             preview_ready: false,
+            transformed: false,
         };
         gallery
             .image_cache
@@ -1997,6 +2148,7 @@ Hidden folder
             modification_date: None,
             color_profile: None,
             preview_ready: false,
+            transformed: false,
         };
         gallery
             .image_cache
@@ -2151,6 +2303,7 @@ Hidden folder
             modification_date: None,
             color_profile: None,
             preview_ready: false,
+            transformed: false,
         };
         gallery
             .image_cache
