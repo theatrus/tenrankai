@@ -67,6 +67,31 @@ impl Site {
         &self.resources.shortcode_index
     }
 
+    /// Load each gallery's saved caches so the site can serve at once, then
+    /// start the background rescans that pick up changes made since.
+    pub async fn start_galleries(self: &Arc<Self>) {
+        futures::future::join_all(self.resources.galleries.iter().map(
+            |(gallery_name, gallery)| async move {
+                if let Err(e) = gallery.initialize_and_check_version().await {
+                    tracing::warn!(
+                        "Failed to load caches for gallery '{}' (site '{}'): {}",
+                        gallery_name,
+                        self.name,
+                        e
+                    );
+                }
+            },
+        ))
+        .await;
+
+        self.rebuild_shortcode_index().await;
+        self.start_shortcode_index_refresh();
+
+        for gallery in self.resources.galleries.values() {
+            gallery.start_background_tasks();
+        }
+    }
+
     pub async fn rebuild_shortcode_index(&self) {
         let new_index = ShortcodeIndex::build(&self.resources.galleries).await;
         let mut index = self.resources.shortcode_index.write().await;

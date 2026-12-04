@@ -1,10 +1,8 @@
 // Image processing module - handles image resizing, format conversion, and serving
 pub mod formats;
-mod icc;
 mod resize;
 mod serve;
 mod types;
-mod watermark;
 
 // Re-export public items
 pub use types::{LoadedImage, OutputFormat};
@@ -17,7 +15,7 @@ pub use formats::{
     jpeg::extract_icc_profile as extract_icc_profile_from_jpeg,
     png::extract_icc_profile as extract_icc_profile_from_png,
 };
-pub use icc::extract_icc_profile_name;
+pub use tenrankai_image::icc::extract_icc_profile_name;
 
 // Re-export byte-based extraction functions for storage abstraction
 pub use formats::{
@@ -31,9 +29,6 @@ pub use formats::avif::{
     extract_dimensions_from_bytes as extract_avif_dimensions_from_bytes,
     extract_exif_data_from_bytes as extract_avif_exif_from_bytes,
 };
-
-// Note: Gallery methods like serve_image, get_resized_image, etc. are implemented
-// as impl blocks in the respective modules
 
 #[cfg(test)]
 mod tests {

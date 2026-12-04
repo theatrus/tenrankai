@@ -113,23 +113,13 @@ async fn resolve_permissions(
         .get(gallery_name)
         .ok_or_else(|| UploadError::GalleryNotFound(gallery_name.to_string()))?;
 
-    let folder_config = if !path.is_empty() {
-        gallery
-            .read_folder_metadata_full(path)
-            .await
-            .map(|meta| meta.config)
+    if path.is_empty() {
+        PermissionResolver::new(&gallery.config.permissions, None)
+            .resolve_user_permissions(username)
     } else {
-        None
-    };
-
-    let resolver = PermissionResolver::new(
-        &gallery.config.permissions,
-        folder_config.as_ref().map(|fc| &fc.permissions),
-    );
-
-    resolver
-        .resolve_user_permissions(username)
-        .map_err(|e| UploadError::StorageError(e.to_string()))
+        gallery.resolve_folder_permissions(path, username).await
+    }
+    .map_err(|e| UploadError::StorageError(e.to_string()))
 }
 
 pub async fn options_handler() -> impl IntoResponse {

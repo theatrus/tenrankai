@@ -10,6 +10,7 @@ pub mod watermark;
 pub mod webp_encoder;
 
 pub use error::ImageError;
+pub use formats::{decode_oriented, is_avif_format, is_heif_format, oriented_dimensions};
 pub use image_watermark::{ImageWatermark, WatermarkConfig, WatermarkPosition};
 pub use types::{ImageSize, OutputFormat};
 pub use watermark::{CopyrightConfig, add_copyright_notice};
@@ -18,4 +19,4 @@ pub use watermark::{CopyrightConfig, add_copyright_notice};
 pub use formats::avif::{AvifImageInfo, GainMapInfo};
 
 #[cfg(feature = "heif")]
-pub use formats::heif::{HeifImageInfo, is_heif_format, read_heif_info_from_bytes};
+pub use formats::heif::{HeifImageInfo, read_heif_info_from_bytes};

@@ -256,7 +256,7 @@ Multi-arch support (amd64/arm64), runs as non-root user (UID 1001).
 ### Caching
 - In-memory metadata cache with JSON persistence
 - Auto-saves every 5 min or 100 updates
-- Version-based refresh on app updates
+- Full refresh when `CACHE_FORMAT_VERSION` changes (bump it when cached metadata changes shape or meaning)
 - Background refresh (default: 60 min interval)
 
 ## Authentication

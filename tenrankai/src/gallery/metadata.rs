@@ -1448,7 +1448,7 @@ impl Gallery {
             self.extract_all_exif_data_from_bytes(&image_data, relative_path);
 
         // Get image dimensions from the data we have
-        let dimensions =
+        let (dimensions, transformed) =
             self.extract_dimensions_from_bytes(&image_data, ext.as_ref().map(|e| e.as_str()));
 
         // Get sidecar paths
@@ -1496,6 +1496,7 @@ impl Gallery {
             modification_date,
             color_profile,
             preview_ready: false,
+            transformed,
         })
     }
 
@@ -1531,40 +1532,30 @@ impl Gallery {
         }
     }
 
-    /// Extract image dimensions from bytes
-    fn extract_dimensions_from_bytes(&self, image_data: &[u8], ext: Option<&str>) -> (u32, u32) {
-        // Try using image crate's reader with a cursor
-        use std::io::Cursor;
-        let cursor = Cursor::new(image_data);
-
-        if let Ok(reader) = image::ImageReader::new(cursor).with_guessed_format()
-            && let Ok((w, h)) = reader.into_dimensions()
-        {
-            return (w, h);
-        }
-
-        // For AVIF, try our custom dimension extraction
+    fn extract_dimensions_from_bytes(
+        &self,
+        image_data: &[u8],
+        ext: Option<&str>,
+    ) -> ((u32, u32), bool) {
         #[cfg(feature = "avif")]
-        if ext == Some("avif")
-            && let Some((w, h)) =
-                super::image_processing::formats::avif::extract_dimensions_from_bytes(image_data)
+        if tenrankai_image::is_avif_format(image_data)
+            && let Some(header) = super::image_processing::formats::avif::parse_header(image_data)
         {
-            return (w, h);
+            return ((header.width, header.height), header.transformed);
         }
 
-        // For HEIC/HEIF, use libheif to extract dimensions
         #[cfg(feature = "heif")]
         if matches!(ext, Some("heic") | Some("heif"))
-            && let Some((w, h)) =
+            && let Some(dimensions) =
                 tenrankai_image::formats::heif::extract_dimensions_from_bytes(image_data)
         {
-            return (w, h);
+            return (dimensions, false);
         }
 
-        #[cfg(all(not(feature = "avif"), not(feature = "heif")))]
-        let _ = ext; // Suppress unused warning
+        #[cfg(not(feature = "heif"))]
+        let _ = ext;
 
-        (0, 0)
+        tenrankai_image::oriented_dimensions(image_data).unwrap_or(((0, 0), false))
     }
 
     /// Extract color profile name from image bytes

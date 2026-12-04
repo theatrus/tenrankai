@@ -85,7 +85,7 @@ where
         }
 
         let cache = self.data.read().await;
-        let json = serde_json::to_string_pretty(&*cache)?;
+        let json = serde_json::to_vec(&*cache)?;
         storage.write(&self.filename, Bytes::from(json)).await?;
         *self.last_sync.write().await = Some(SystemTime::now());
         Ok(true)
@@ -94,7 +94,7 @@ where
     /// Force save cache to storage regardless of dirty state.
     pub async fn save(&self, storage: &DynStorage) -> Result<(), CacheError> {
         let cache = self.data.read().await;
-        let json = serde_json::to_string_pretty(&*cache)?;
+        let json = serde_json::to_vec(&*cache)?;
         storage.write(&self.filename, Bytes::from(json)).await?;
         self.dirty.store(false, Ordering::Relaxed);
         *self.last_sync.write().await = Some(SystemTime::now());

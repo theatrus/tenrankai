@@ -235,7 +235,7 @@ pub async fn create_app(
     // Build site from provided SiteConfig
     let mut site_builder = site::SiteBuilder::new(site_config);
 
-    // Inject provided galleries if any (for testing)
+    let galleries_provided = galleries.is_some();
     if let Some(provided_galleries) = galleries {
         site_builder = site_builder.with_galleries(provided_galleries);
     }
@@ -247,6 +247,14 @@ pub async fn create_app(
             panic!("Cannot start without a valid site configuration: {}", e);
         }
     };
+
+    if !galleries_provided {
+        for gallery in built_site.galleries().values() {
+            if let Err(e) = gallery.refresh_folder_cache().await {
+                error!("Failed to build folder cache: {}", e);
+            }
+        }
+    }
 
     // Start periodic cleanup for login if user database is configured
     if built_site.user_storage().is_some() {

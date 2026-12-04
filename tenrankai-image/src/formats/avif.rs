@@ -1,11 +1,10 @@
 use crate::error::ImageError;
+use image::metadata::Orientation;
 use image::{DynamicImage, GenericImageView, ImageBuffer};
-use libavif::{decode_rgb, is_avif};
+use libavif::is_avif;
 use libavif_sys as sys;
 use std::path::Path;
 use tracing::debug;
-
-use super::avif_container;
 
 // Helper functions for fraction conversion
 fn signed_fraction_to_float(frac: &sys::avifSignedFraction) -> f32 {
@@ -55,15 +54,10 @@ impl AvifImageInfo {
         (self.color_primaries == 2 && self.has_p3_icc_profile()) // AVIF_COLOR_PRIMARIES_UNSPECIFIED = 2
     }
 
-    /// Check if the ICC profile indicates Display P3
     fn has_p3_icc_profile(&self) -> bool {
-        if let Some(ref icc) = self.icc_profile {
-            // Simple check for Display P3 ICC profile by size and basic markers
-            // Display P3 profiles are typically around 536-548 bytes
-            icc.len() >= 500 && icc.len() < 600
-        } else {
-            false
-        }
+        self.icc_profile
+            .as_deref()
+            .is_some_and(crate::icc::is_display_p3)
     }
 }
 
@@ -99,6 +93,116 @@ pub struct GainMapInfo {
     pub gain_map_image: Option<DynamicImage>, // The actual gain map image data
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Crop {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Transform {
+    crop: Option<Crop>,
+    orientation: Orientation,
+}
+
+fn orientation_from(ccw_quarter_turns: u8, mirror_axis: Option<u8>) -> Orientation {
+    let clockwise = (4 - ccw_quarter_turns % 4) % 4;
+    let (clockwise, flip_h) = match mirror_axis {
+        None => (clockwise, false),
+        Some(0) => (clockwise, true),
+        Some(_) => ((clockwise + 2) % 4, true),
+    };
+    match (clockwise, flip_h) {
+        (0, false) => Orientation::NoTransforms,
+        (1, false) => Orientation::Rotate90,
+        (2, false) => Orientation::Rotate180,
+        (_, false) => Orientation::Rotate270,
+        (0, true) => Orientation::FlipHorizontal,
+        (1, true) => Orientation::Rotate90FlipH,
+        (2, true) => Orientation::FlipVertical,
+        (_, true) => Orientation::Rotate270FlipH,
+    }
+}
+
+impl Transform {
+    unsafe fn of(image: &sys::avifImage) -> Self {
+        let flags = image.transformFlags;
+        let crop = if flags & sys::AVIF_TRANSFORM_CLAP != 0 {
+            let mut rect = sys::avifCropRect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            };
+            let mut diag = sys::avifDiagnostics::default();
+            let valid = unsafe {
+                sys::avifCropRectFromCleanApertureBox(
+                    &mut rect,
+                    &image.clap,
+                    image.width,
+                    image.height,
+                    &mut diag,
+                )
+            } != 0;
+            let crop = Crop {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+            };
+            let full = Crop {
+                x: 0,
+                y: 0,
+                width: image.width,
+                height: image.height,
+            };
+            (valid && crop.width > 0 && crop.height > 0 && crop != full).then_some(crop)
+        } else {
+            None
+        };
+        let rotation = if flags & sys::AVIF_TRANSFORM_IROT != 0 {
+            image.irot.angle
+        } else {
+            0
+        };
+        let mirror = (flags & sys::AVIF_TRANSFORM_IMIR != 0).then_some(image.imir.axis);
+        Self {
+            crop,
+            orientation: orientation_from(rotation, mirror),
+        }
+    }
+
+    fn is_identity(&self) -> bool {
+        self.crop.is_none() && self.orientation == Orientation::NoTransforms
+    }
+
+    fn output_dimensions(&self, width: u32, height: u32) -> (u32, u32) {
+        let (w, h) = self.crop.map_or((width, height), |c| (c.width, c.height));
+        if super::swaps_axes(self.orientation) {
+            (h, w)
+        } else {
+            (w, h)
+        }
+    }
+
+    fn apply(&self, mut image: DynamicImage, base_width: u32, base_height: u32) -> DynamicImage {
+        if let Some(crop) = self.crop {
+            let (w, h) = image.dimensions();
+            let scale =
+                |v: u32, size: u32, base: u32| (v as u64 * size as u64 / base as u64) as u32;
+            let x = scale(crop.x, w, base_width).min(w.saturating_sub(1));
+            let y = scale(crop.y, h, base_height).min(h.saturating_sub(1));
+            let cw = scale(crop.width, w, base_width).clamp(1, w - x);
+            let ch = scale(crop.height, h, base_height).clamp(1, h - y);
+            image = image.crop_imm(x, y, cw, ch);
+        }
+        image.apply_orientation(self.orientation);
+        image
+    }
+}
+
 /// Read an AVIF file using libavif with HDR support
 pub fn read_avif_info(path: &Path) -> Result<(DynamicImage, AvifImageInfo), ImageError> {
     // Read the file
@@ -112,15 +216,6 @@ pub fn read_avif_info_from_bytes(data: &[u8]) -> Result<(DynamicImage, AvifImage
     if !is_avif(data) {
         return Err(ImageError::Processing("Not a valid AVIF file".to_string()));
     }
-
-    // First do a quick gain map detection using our container parser
-    // This ensures we can detect gain maps even if libavif decoding fails
-    let (container_has_gain_map, container_gain_map_info) =
-        avif_container::detect_gain_map_in_container(data);
-    debug!(
-        "Container gain map detection: has_gain_map={}",
-        container_has_gain_map
-    );
 
     // Use low-level API for HDR support
     unsafe {
@@ -153,17 +248,15 @@ pub fn read_avif_info_from_bytes(data: &[u8]) -> Result<(DynamicImage, AvifImage
         if result != sys::AVIF_RESULT_OK {
             sys::avifImageDestroy(image);
             sys::avifDecoderDestroy(decoder);
-            // For now, just report the error code. In the future we could use
-            // avifResultToString when it's available in the bindings
             return Err(ImageError::Processing(format!(
-                "Failed to decode AVIF: error code {}",
-                result
+                "Failed to decode AVIF: {}",
+                result_to_string(result)
             )));
         }
 
-        // Extract image properties
         let width = (*image).width;
         let height = (*image).height;
+        let transform = Transform::of(&*image);
         let bit_depth = (*image).depth;
         let has_alpha = !(*image).alphaPlane.is_null();
 
@@ -221,8 +314,7 @@ pub fn read_avif_info_from_bytes(data: &[u8]) -> Result<(DynamicImage, AvifImage
             libavif_has_gain_map
         );
 
-        // Use container detection info if libavif didn't provide gain map
-        let has_gain_map = libavif_has_gain_map || container_has_gain_map;
+        let has_gain_map = libavif_has_gain_map;
 
         let gain_map_info = if libavif_has_gain_map {
             // Use libavif's gain map data if available
@@ -293,7 +385,7 @@ pub fn read_avif_info_from_bytes(data: &[u8]) -> Result<(DynamicImage, AvifImage
                             };
 
                             sys::avifRGBImageFreePixels(&mut gm_rgb);
-                            gain_img
+                            gain_img.map(|img| transform.apply(img, width, height))
                         } else {
                             sys::avifRGBImageFreePixels(&mut gm_rgb);
                             None
@@ -342,14 +434,6 @@ pub fn read_avif_info_from_bytes(data: &[u8]) -> Result<(DynamicImage, AvifImage
                 use_base_color_space: gm.useBaseColorSpace != 0,
                 gain_map_image,
             })
-        } else if container_has_gain_map {
-            // Use container detection info if libavif didn't detect
-            if let Some(mut info) = container_gain_map_info {
-                info.gain_map_image = None; // We can't extract the image without libavif API
-                Some(info)
-            } else {
-                None
-            }
         } else {
             None
         };
@@ -537,12 +621,11 @@ pub fn read_avif_info_from_bytes(data: &[u8]) -> Result<(DynamicImage, AvifImage
             }
         };
 
-        // Clean up
         sys::avifRGBImageFreePixels(&mut rgb);
         sys::avifImageDestroy(image);
         sys::avifDecoderDestroy(decoder);
 
-        Ok((dynamic_img, info))
+        Ok((transform.apply(dynamic_img, width, height), info))
     }
 }
 
@@ -1003,9 +1086,105 @@ fn encode_with_profile_and_color(
     }
 }
 
+fn result_to_string(result: sys::avifResult) -> String {
+    unsafe { std::ffi::CStr::from_ptr(sys::avifResultToString(result)) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Container fields libavif reads from the header, without decoding pixels.
+#[derive(Debug, Clone)]
+pub struct AvifHeader {
+    pub width: u32,
+    pub height: u32,
+    pub bit_depth: u8,
+    pub color_primaries: u16,
+    pub transfer_characteristics: u16,
+    pub has_clli: bool,
+    pub has_gain_map: bool,
+    pub transformed: bool,
+    pub icc_profile: Option<Vec<u8>>,
+    pub exif_data: Option<Vec<u8>>,
+}
+
+impl AvifHeader {
+    pub fn is_hdr(&self) -> bool {
+        let hdr_transfer = self.transfer_characteristics
+            == sys::AVIF_TRANSFER_CHARACTERISTICS_SMPTE2084 as u16
+            || self.transfer_characteristics == sys::AVIF_TRANSFER_CHARACTERISTICS_HLG as u16;
+        self.has_gain_map || (self.bit_depth > 8 && (hdr_transfer || self.has_clli))
+    }
+
+    pub fn color_description(&self) -> String {
+        get_color_space_description(&AvifImageInfo {
+            bit_depth: self.bit_depth,
+            has_alpha: false,
+            is_hdr: self.is_hdr(),
+            icc_profile: None,
+            color_primaries: self.color_primaries,
+            transfer_characteristics: self.transfer_characteristics,
+            matrix_coefficients: 0,
+            max_cll: 0,
+            max_pall: 0,
+            has_gain_map: self.has_gain_map,
+            gain_map_info: None,
+            exif_data: None,
+        })
+    }
+}
+
+unsafe fn rw_data_to_vec(data: &sys::avifRWData) -> Option<Vec<u8>> {
+    (data.size > 0 && !data.data.is_null())
+        .then(|| unsafe { std::slice::from_raw_parts(data.data, data.size) }.to_vec())
+}
+
+/// Parse the AVIF header with libavif, without decoding any image data.
+pub fn parse_header(data: &[u8]) -> Option<AvifHeader> {
+    if !is_avif(data) {
+        return None;
+    }
+    unsafe {
+        let decoder = sys::avifDecoderCreate();
+        if decoder.is_null() {
+            return None;
+        }
+        (*decoder).imageContentToDecode = sys::AVIF_IMAGE_CONTENT_ALL;
+        let mut header = None;
+        if sys::avifDecoderSetIOMemory(decoder, data.as_ptr(), data.len()) == sys::AVIF_RESULT_OK {
+            let result = sys::avifDecoderParse(decoder);
+            if result == sys::AVIF_RESULT_OK && !(*decoder).image.is_null() {
+                let image = &*(*decoder).image;
+                let transform = Transform::of(image);
+                let (width, height) = transform.output_dimensions(image.width, image.height);
+                header = Some(AvifHeader {
+                    width,
+                    height,
+                    bit_depth: image.depth as u8,
+                    color_primaries: image.colorPrimaries,
+                    transfer_characteristics: image.transferCharacteristics,
+                    has_clli: image.clli.maxCLL > 0 || image.clli.maxPALL > 0,
+                    has_gain_map: !image.gainMap.is_null(),
+                    transformed: !transform.is_identity(),
+                    icc_profile: rw_data_to_vec(&image.icc),
+                    exif_data: rw_data_to_vec(&image.exif),
+                });
+            } else {
+                debug!("AVIF header parse failed: {}", result_to_string(result));
+            }
+        }
+        sys::avifDecoderDestroy(decoder);
+        header
+    }
+}
+
 /// Extract ICC profile from an AVIF file
 pub fn extract_icc_profile(path: &Path) -> Option<Vec<u8>> {
-    avif_container::extract_icc_profile(path)
+    extract_icc_profile_from_bytes(&std::fs::read(path).ok()?)
+}
+
+/// Extract ICC profile from AVIF data in memory
+pub fn extract_icc_profile_from_bytes(data: &[u8]) -> Option<Vec<u8>> {
+    parse_header(data)?.icc_profile
 }
 
 /// Generate a descriptive color space string for an AVIF file
@@ -1063,95 +1242,155 @@ pub fn get_color_space_description(info: &AvifImageInfo) -> String {
 
 /// Extract color space description from an AVIF file
 pub fn extract_color_description(path: &Path) -> Option<String> {
-    match read_avif_info(path) {
-        Ok((_, info)) => Some(get_color_space_description(&info)),
-        Err(_) => None,
-    }
+    extract_color_description_from_bytes(&std::fs::read(path).ok()?)
 }
 
 /// Extract color space description from AVIF data in memory
 pub fn extract_color_description_from_bytes(data: &[u8]) -> Option<String> {
-    match read_avif_info_from_bytes(data) {
-        Ok((_, info)) => Some(get_color_space_description(&info)),
-        Err(_) => None,
-    }
+    Some(parse_header(data)?.color_description())
 }
 
 /// Extract EXIF data from an AVIF file
 pub fn extract_exif_data(path: &Path) -> Option<Vec<u8>> {
-    let data = std::fs::read(path).ok()?;
-    extract_exif_data_from_bytes(&data)
+    extract_exif_data_from_bytes(&std::fs::read(path).ok()?)
 }
 
 /// Extract EXIF data from AVIF data in memory
 pub fn extract_exif_data_from_bytes(data: &[u8]) -> Option<Vec<u8>> {
-    unsafe {
-        let decoder = sys::avifDecoderCreate();
-        if decoder.is_null() {
-            return None;
-        }
-
-        let image = sys::avifImageCreateEmpty();
-        if image.is_null() {
-            sys::avifDecoderDestroy(decoder);
-            return None;
-        }
-
-        // Decode the image (we need to decode to access metadata)
-        let result = sys::avifDecoderReadMemory(decoder, image, data.as_ptr(), data.len());
-
-        let exif_data = if result == sys::AVIF_RESULT_OK {
-            if (*image).exif.size > 0 && !(*image).exif.data.is_null() {
-                let exif_slice = std::slice::from_raw_parts((*image).exif.data, (*image).exif.size);
-                debug!("Extracted EXIF data from AVIF: {} bytes", exif_slice.len());
-                Some(exif_slice.to_vec())
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        sys::avifImageDestroy(image);
-        sys::avifDecoderDestroy(decoder);
-
-        exif_data
-    }
+    parse_header(data)?.exif_data
 }
 
-/// Extract dimensions from AVIF file without full decode
+/// Extract dimensions from an AVIF file without decoding it
 pub fn extract_dimensions(path: &Path) -> Option<(u32, u32)> {
-    // Try using libavif first
-    if let Ok(data) = std::fs::read(path)
-        && is_avif(&data)
-        && let Ok(rgb_pixels) = decode_rgb(&data)
-    {
-        return Some((rgb_pixels.width(), rgb_pixels.height()));
-    }
-
-    // Try using image crate
-    if let Ok(dimensions) = image::image_dimensions(path) {
-        return Some(dimensions);
-    }
-
-    // Parse AVIF container directly for dimensions
-    avif_container::extract_dimensions(path)
+    extract_dimensions_from_bytes(&std::fs::read(path).ok()?)
 }
 
-/// Extract dimensions from AVIF data in memory
+/// Extract dimensions from AVIF data in memory without decoding it
 pub fn extract_dimensions_from_bytes(data: &[u8]) -> Option<(u32, u32)> {
-    // Try using libavif first
-    if is_avif(data)
-        && let Ok(rgb_pixels) = decode_rgb(data)
-    {
-        return Some((rgb_pixels.width(), rgb_pixels.height()));
-    }
-
-    // Parse AVIF container directly for dimensions
-    avif_container::extract_dimensions_from_bytes(data)
+    let header = parse_header(data)?;
+    Some((header.width, header.height))
 }
 
 /// Check if a browser supports AVIF based on Accept header
 pub fn browser_supports_avif(accept_header: &str) -> bool {
     accept_header.contains("image/avif")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgb, RgbImage};
+
+    const RED: [u8; 3] = [255, 0, 0];
+    const GREEN: [u8; 3] = [0, 255, 0];
+    const BLUE: [u8; 3] = [0, 0, 255];
+    const WHITE: [u8; 3] = [255, 255, 255];
+
+    type TransformCase = (Option<u8>, Option<u8>, (u32, u32), [[u8; 3]; 4]);
+
+    fn quadrants() -> RgbImage {
+        RgbImage::from_fn(64, 32, |x, y| {
+            Rgb(match (x < 32, y < 16) {
+                (true, true) => RED,
+                (false, true) => GREEN,
+                (true, false) => BLUE,
+                (false, false) => WHITE,
+            })
+        })
+    }
+
+    fn encode_with_transform(source: &RgbImage, irot: Option<u8>, imir: Option<u8>) -> Vec<u8> {
+        unsafe {
+            let image = sys::avifImageCreate(
+                source.width(),
+                source.height(),
+                8,
+                sys::AVIF_PIXEL_FORMAT_YUV444,
+            );
+            sys::avifImageAllocatePlanes(image, sys::AVIF_PLANES_YUV);
+            let mut rgb = sys::avifRGBImage::default();
+            sys::avifRGBImageSetDefaults(&mut rgb, image);
+            rgb.format = sys::AVIF_RGB_FORMAT_RGB;
+            rgb.depth = 8;
+            rgb.pixels = source.as_ptr() as *mut u8;
+            rgb.rowBytes = source.width() * 3;
+            assert_eq!(sys::avifImageRGBToYUV(image, &rgb), sys::AVIF_RESULT_OK);
+            if let Some(angle) = irot {
+                (*image).transformFlags |= sys::AVIF_TRANSFORM_IROT;
+                (*image).irot.angle = angle;
+            }
+            if let Some(axis) = imir {
+                (*image).transformFlags |= sys::AVIF_TRANSFORM_IMIR;
+                (*image).imir.axis = axis;
+            }
+            let encoder = sys::avifEncoderCreate();
+            (*encoder).quality = 90;
+            (*encoder).speed = 10;
+            let mut output = sys::avifRWData::default();
+            assert_eq!(
+                sys::avifEncoderWrite(encoder, image, &mut output),
+                sys::AVIF_RESULT_OK
+            );
+            let data = std::slice::from_raw_parts(output.data, output.size).to_vec();
+            sys::avifRWDataFree(&mut output);
+            sys::avifEncoderDestroy(encoder);
+            sys::avifImageDestroy(image);
+            data
+        }
+    }
+
+    fn assert_quadrants(data: &[u8], expected: [[u8; 3]; 4], label: &str) {
+        let (decoded, _) = read_avif_info_from_bytes(data).unwrap();
+        let decoded = decoded.to_rgb8();
+        let (w, h) = decoded.dimensions();
+        let header = parse_header(data).unwrap();
+        assert_eq!((header.width, header.height), (w, h), "{label}");
+        let points = [
+            (w / 4, h / 4),
+            (3 * w / 4, h / 4),
+            (w / 4, 3 * h / 4),
+            (3 * w / 4, 3 * h / 4),
+        ];
+        for ((x, y), want) in points.into_iter().zip(expected) {
+            let got = decoded.get_pixel(x, y).0;
+            let close = got.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 40);
+            assert!(close, "{label}: pixel ({x},{y}) is {got:?}, want {want:?}");
+        }
+    }
+
+    #[test]
+    fn applies_rotation_and_mirror_in_order() {
+        let source = quadrants();
+        let cases: [TransformCase; 7] = [
+            (None, None, (64, 32), [RED, GREEN, BLUE, WHITE]),
+            (Some(1), None, (32, 64), [GREEN, WHITE, RED, BLUE]),
+            (Some(2), None, (64, 32), [WHITE, BLUE, GREEN, RED]),
+            (Some(3), None, (32, 64), [BLUE, RED, WHITE, GREEN]),
+            (None, Some(0), (64, 32), [GREEN, RED, WHITE, BLUE]),
+            (None, Some(1), (64, 32), [BLUE, WHITE, RED, GREEN]),
+            (Some(1), Some(0), (32, 64), [WHITE, GREEN, BLUE, RED]),
+        ];
+        for (irot, imir, dims, expected) in cases {
+            let label = format!("irot={irot:?} imir={imir:?}");
+            let data = encode_with_transform(&source, irot, imir);
+            assert_eq!(extract_dimensions_from_bytes(&data), Some(dims), "{label}");
+            let transformed = irot.is_some() || imir.is_some();
+            assert_eq!(
+                parse_header(&data).unwrap().transformed,
+                transformed,
+                "{label}"
+            );
+            assert_quadrants(&data, expected, &label);
+        }
+    }
+
+    #[test]
+    fn reads_avif_with_mif1_major_brand() {
+        let mut data = encode_with_transform(&quadrants(), None, None);
+        assert_eq!(&data[4..12], b"ftypavif");
+        data[8..12].copy_from_slice(b"mif1");
+        assert!(crate::is_avif_format(&data));
+        assert!(!crate::is_heif_format(&data));
+        assert_quadrants(&data, [RED, GREEN, BLUE, WHITE], "mif1");
+    }
 }

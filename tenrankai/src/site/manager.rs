@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use super::{Site, SiteBuilder};
 use crate::config::ConfigStorageLoader;
@@ -316,70 +316,12 @@ impl SiteManager {
         let site = site_builder.build().await.map_err(|e| e.to_string())?;
         let site = Arc::new(site);
 
-        // Initialize galleries
-        for (gallery_name, gallery) in site.galleries().iter() {
-            if let Err(e) = Self::initialize_gallery(gallery).await {
-                warn!(
-                    "Failed to initialize gallery '{}' for site '{}': {}",
-                    gallery_name, name, e
-                );
-            }
-        }
-
-        site.rebuild_shortcode_index().await;
-        site.start_shortcode_index_refresh();
+        site.start_galleries().await;
 
         // Replace the old site
         self.replace_site(name, site, hostnames).await;
 
         info!("Site '{}' reloaded successfully", name);
-        Ok(())
-    }
-
-    /// Initialize a gallery (version check, metadata refresh, background tasks)
-    async fn initialize_gallery(gallery: &Arc<Gallery>) -> Result<(), String> {
-        let gallery_config = gallery.get_config();
-        let gallery_name = &gallery_config.name;
-
-        // Initialize gallery and check for version changes
-        if let Err(e) = gallery.initialize_and_check_version().await {
-            warn!(
-                "Failed to initialize gallery '{}' metadata cache: {}",
-                gallery_name, e
-            );
-        }
-
-        // Trigger refresh and/or pre-generation on startup
-        let metadata_empty = gallery.is_metadata_cache_empty().await;
-        let pregenerate = gallery_config.pregenerate.is_some();
-        let video_enabled = gallery_config.video.is_some();
-
-        if (metadata_empty || pregenerate || video_enabled)
-            && let Err(e) = gallery
-                .clone()
-                .refresh_metadata_and_pregenerate_cache(pregenerate)
-                .await
-        {
-            return Err(format!(
-                "Failed to refresh metadata for gallery '{}': {}",
-                gallery_name, e
-            ));
-        }
-
-        // Start background cache refresh if configured
-        if let Some(interval_minutes) = gallery_config.cache_refresh_interval_minutes
-            && interval_minutes > 0
-        {
-            info!(
-                "Starting background cache refresh for gallery '{}' every {} minutes",
-                gallery_name, interval_minutes
-            );
-            Gallery::start_background_cache_refresh(gallery.clone(), interval_minutes);
-        }
-
-        // Start periodic cache save (every 5 minutes)
-        Gallery::start_periodic_cache_save(gallery.clone(), 5);
-
         Ok(())
     }
 }

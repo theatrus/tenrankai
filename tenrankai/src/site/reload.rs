@@ -4,7 +4,6 @@ use tokio::sync::Mutex;
 use tracing::{debug, error, info, warn};
 
 use crate::config::ConfigStorageLoader;
-use crate::gallery::Gallery;
 use crate::site::{SiteBuilder, SiteManager};
 use tenrankai_config_storage::DynConfigStorage;
 
@@ -206,10 +205,7 @@ impl ConfigReloader {
                 _ => vec!["*".to_string()],
             };
 
-            match self
-                .build_site_with_galleries(&site_name, site_config)
-                .await
-            {
+            match self.build_site_with_galleries(site_config).await {
                 Ok(site) => {
                     site_manager.add_site(site, hostnames.clone()).await;
                     result.added.push(site_name);
@@ -239,10 +235,7 @@ impl ConfigReloader {
                 _ => vec!["*".to_string()],
             };
 
-            match self
-                .build_site_with_galleries(&site_name, site_config)
-                .await
-            {
+            match self.build_site_with_galleries(site_config).await {
                 Ok(new_site) => {
                     site_manager
                         .replace_site(&site_name, new_site, hostnames.clone())
@@ -266,7 +259,6 @@ impl ConfigReloader {
     /// Build a site and initialize its galleries
     async fn build_site_with_galleries(
         &self,
-        site_name: &str,
         site_config: crate::site::SiteConfig,
     ) -> Result<Arc<crate::site::Site>, String> {
         let site_builder = SiteBuilder::new(site_config);
@@ -274,67 +266,9 @@ impl ConfigReloader {
         let site = site_builder.build().await.map_err(|e| e.to_string())?;
         let site = Arc::new(site);
 
-        // Initialize galleries for this site
-        for (gallery_name, gallery) in site.galleries().iter() {
-            if let Err(e) = Self::initialize_gallery(gallery).await {
-                warn!(
-                    "Failed to initialize gallery '{}' for site '{}': {}",
-                    gallery_name, site_name, e
-                );
-            }
-        }
-
-        site.rebuild_shortcode_index().await;
-        site.start_shortcode_index_refresh();
+        site.start_galleries().await;
 
         Ok(site)
-    }
-
-    /// Initialize a gallery (version check, metadata refresh, background tasks)
-    async fn initialize_gallery(gallery: &Arc<Gallery>) -> Result<(), String> {
-        let gallery_config = gallery.get_config();
-        let gallery_name = &gallery_config.name;
-
-        // Initialize gallery and check for version changes
-        if let Err(e) = gallery.initialize_and_check_version().await {
-            warn!(
-                "Failed to initialize gallery '{}' metadata cache: {}",
-                gallery_name, e
-            );
-        }
-
-        // Trigger refresh and/or pre-generation on startup
-        let metadata_empty = gallery.is_metadata_cache_empty().await;
-        let pregenerate = gallery_config.pregenerate.is_some();
-        let video_enabled = gallery_config.video.is_some();
-
-        if (metadata_empty || pregenerate || video_enabled)
-            && let Err(e) = gallery
-                .clone()
-                .refresh_metadata_and_pregenerate_cache(pregenerate)
-                .await
-        {
-            return Err(format!(
-                "Failed to refresh metadata for gallery '{}': {}",
-                gallery_name, e
-            ));
-        }
-
-        // Start background cache refresh if configured
-        if let Some(interval_minutes) = gallery_config.cache_refresh_interval_minutes
-            && interval_minutes > 0
-        {
-            info!(
-                "Starting background cache refresh for gallery '{}' every {} minutes",
-                gallery_name, interval_minutes
-            );
-            Gallery::start_background_cache_refresh(gallery.clone(), interval_minutes);
-        }
-
-        // Start periodic cache save (every 5 minutes)
-        Gallery::start_periodic_cache_save(gallery.clone(), 5);
-
-        Ok(())
     }
 }
 

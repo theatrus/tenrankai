@@ -18,7 +18,7 @@ path = "src/lib.rs"
 default = ["avif", "heif", "config-storage-dynamodb"]
 # AVIF support - can be disabled on platforms where it's hard to build
 # To build without AVIF support (e.g., on Windows), use: cargo build --no-default-features
-avif = ["dep:libavif", "dep:libavif-sys", "tenrankai-image/avif"]
+avif = ["tenrankai-image/avif"]
 # HEIF/HEIC support - enables decoding of iPhone photos
 # Note: HEIF with gain map support requires AVIF for the GainMapInfo type
 heif = ["tenrankai-image/heif", "tenrankai-image/avif"]
@@ -83,8 +83,6 @@ usvg.workspace = true
 ico.workspace = true
 webp.workspace = true
 libwebp-sys.workspace = true
-libavif = { workspace = true, optional = true }
-libavif-sys = { workspace = true, optional = true }
 rgb.workspace = true
 
 # EXIF and metadata

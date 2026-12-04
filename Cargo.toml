@@ -70,9 +70,9 @@ usvg = "0.48"
 ico = "0.5"
 webp = { version = "0.3", features = ["img"] }
 libwebp-sys = "0.14"
-libavif = { git = "https://github.com/theatrus/libavif-rs", branch = "new-libavif-v2", default-features = false, features = ["codec-aom"] }
-libavif-sys = { git = "https://github.com/theatrus/libavif-rs", branch = "new-libavif-v2", default-features = false, features = ["codec-aom"] }
-libheif-rs = "3.0"
+libavif = { version = "0.15", default-features = false, features = ["codec-aom"] }
+libavif-sys = { version = "0.18", default-features = false, features = ["codec-aom"] }
+libheif-rs = { version = "3.0", default-features = false, features = ["v1_17"] }
 rgb = "0.8"
 
 # EXIF and metadata
@@ -99,7 +99,7 @@ mime_guess = "2.0"
 rand = "0.10"
 fnv = "1.0"
 lru = "0.18"
-zip = { version = "8", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 num_cpus = "1.16"
 
 # Logging

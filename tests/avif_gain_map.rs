@@ -12,13 +12,8 @@ fn test_avif_gain_map_preservation() {
     let output_path = temp_dir.path().join("resized_with_gainmap.avif");
 
     // Path to test AVIF with gain map
-    let input_path = Path::new("photos/vacation/_A630303-HDR-gainmap.avif");
-
-    // Skip test if file doesn't exist
-    if !input_path.exists() {
-        eprintln!("Test file not found, skipping test");
-        return;
-    }
+    let input_path =
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../photos/vacation/_A630303-HDR-gainmap.avif");
 
     // Read original AVIF with gain map
     let (img, avif_info) = formats::avif::read_avif_info(input_path).unwrap();
@@ -228,4 +223,53 @@ fn test_avif_without_gain_map() {
     // Verify dimensions
     assert_eq!(read_img.width(), 100);
     assert_eq!(read_img.height(), 100);
+}
+
+#[test]
+fn test_header_parse_matches_full_decode() {
+    for name in [
+        "_A630303-HDR-gainmap.avif",
+        "_A630303-HDR.avif",
+        "_A639941.avif",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../photos/vacation")
+            .join(name);
+        let data = std::fs::read(&path).unwrap();
+        let (img, info) = formats::avif::read_avif_info_from_bytes(&data).unwrap();
+        let header = formats::avif::parse_header(&data).unwrap();
+
+        assert_eq!(
+            (header.width, header.height),
+            (img.width(), img.height()),
+            "{name}"
+        );
+        assert_eq!(header.bit_depth, info.bit_depth, "{name}");
+        assert_eq!(header.has_gain_map, info.has_gain_map, "{name}");
+        assert_eq!(header.is_hdr(), info.is_hdr, "{name}");
+        assert_eq!(header.icc_profile, info.icc_profile, "{name}");
+        assert_eq!(header.exif_data, info.exif_data, "{name}");
+        assert_eq!(
+            header.color_description(),
+            formats::avif::get_color_space_description(&info),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn test_mif1_branded_avif_keeps_gain_map() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../photos/vacation/_A630303-HDR-gainmap.avif");
+    let mut data = std::fs::read(path).unwrap();
+    assert_eq!(&data[4..12], b"ftypavif");
+    data[8..12].copy_from_slice(b"mif1");
+
+    let loaded =
+        tenrankai::gallery::image_processing::LoadedImage::load_from_bytes(&data, "mif1.avif")
+            .unwrap();
+    assert_eq!(loaded.format, Some(image::ImageFormat::Avif));
+    let info = loaded.avif_info.expect("decoded by libavif");
+    assert!(info.has_gain_map);
+    assert!(info.gain_map_info.and_then(|g| g.gain_map_image).is_some());
 }

@@ -32,3 +32,9 @@ pub enum GalleryError {
     #[error("Processing error: {0}")]
     ProcessingError(String),
 }
+
+impl From<tenrankai_image::ImageError> for GalleryError {
+    fn from(e: tenrankai_image::ImageError) -> Self {
+        GalleryError::ProcessingError(e.to_string())
+    }
+}

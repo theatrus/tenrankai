@@ -27,6 +27,18 @@ pub async fn gallery_root_handler_for_named(
     .await
 }
 
+async fn unlisted_folder_response(
+    gallery: &super::Gallery,
+    folder_path: &str,
+    missing: ApiResponse,
+) -> Option<ApiResponse> {
+    if gallery.folder_cache.is_empty().await {
+        return Some(ApiResponse::ServiceUnavailable);
+    }
+    let folder = super::grouping::listed_folder(folder_path);
+    (!gallery.folder_cache.contains(&folder).await).then_some(missing)
+}
+
 #[axum::debug_handler(state = crate::AppState)]
 pub async fn gallery_handler_for_named(
     ResolvedState(app_state): ResolvedState,
@@ -63,8 +75,12 @@ pub async fn gallery_handler_for_named(
         }
     };
 
-    // Check if user can view this path
     if !user_permissions.permissions.can_view {
+        if let Some(response) =
+            unlisted_folder_response(gallery, &path, ApiResponse::DirectoryNotFound).await
+        {
+            return response.into_response();
+        }
         // If user is not authenticated and public role is "none", redirect to login
         if !auth.is_authenticated() {
             let return_url = if path.is_empty() {
@@ -341,8 +357,12 @@ pub async fn image_detail_handler_for_named(
         Err(_) => return ApiResponse::InternalServerError.into_response(),
     };
 
-    // Check if user can view this path
     if !user_permissions.permissions.can_view {
+        if let Some(response) =
+            unlisted_folder_response(gallery, parent_path, ApiResponse::ImageNotFound).await
+        {
+            return response.into_response();
+        }
         // If user is not authenticated and public role is "none", redirect to login
         if !auth.is_authenticated() {
             let return_url = format!("/{}/detail/{}", gallery_name, path);
@@ -392,20 +412,11 @@ pub async fn image_detail_handler_for_named(
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
 
-    // Get folder metadata to check permissions
-    let folder_metadata = gallery
-        .read_folder_metadata_full(&parent_path_for_perms)
-        .await;
-
-    // Create permission resolver
-    let resolver = crate::permissions::PermissionResolver::new(
-        &gallery.get_config().permissions,
-        folder_metadata.as_ref().map(|m| &m.config.permissions),
-    );
-
-    // Resolve permissions for the user
     let user = auth.user().map(|u| u.username.as_str());
-    let permissions = resolver.resolve_user_permissions(user).unwrap_or_default();
+    let permissions = gallery
+        .resolve_folder_permissions(&parent_path_for_perms, user)
+        .await
+        .unwrap_or_default();
 
     // If user doesn't have exact date permission, modify the capture date
     if !permissions.can_see_exact_dates

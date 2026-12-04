@@ -1,8 +1,8 @@
 name: Release
 #
 # Platform-specific build configuration:
-# - Linux/macOS: Full build with AVIF support (default features)
-# - Windows: Build without AVIF support (--no-default-features) for easier builds
+# - Linux/macOS: Full build with AVIF and HEIF support (default features)
+# - Windows: Build without AVIF/HEIF support (--no-default-features) for easier builds
 
 on:
   push:
@@ -11,10 +11,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Fetch git dependencies (libavif/libavif-sys) with the system git CLI instead
-  # of libgit2. Avoids intermittent macOS "SecureTransport error: connection
-  # closed via error" failures from the libgit2 fetch backend.
-  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
 
 jobs:
   create-release:
@@ -62,12 +58,12 @@ jobs:
       if: matrix.os == 'ubuntu-latest'
       run: |
         sudo apt-get update
-        sudo apt-get install -y nasm ninja-build meson
+        sudo apt-get install -y nasm libheif-dev
 
     - name: Install build dependencies (macOS)
       if: matrix.os == 'macos-latest'
       run: |
-        brew install nasm meson
+        brew install nasm libheif
 
     - name: Install build dependencies (Windows - no AVIF)
       if: matrix.os == 'windows-latest'
