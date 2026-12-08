@@ -1376,7 +1376,14 @@ impl Gallery {
                 // No cached metadata, need to extract
                 return true;
             }
-            Some(cached_metadata) => cached_metadata.modification_date,
+            Some(cached_metadata) => {
+                if cached_metadata.jpeg_gain_map.is_none()
+                    && FileExtension::from_path(relative_path).is_some_and(|ext| ext.is_jpeg())
+                {
+                    return true;
+                }
+                cached_metadata.modification_date
+            }
         };
 
         // Get current file modification time from pre-fetched map
@@ -1488,6 +1495,15 @@ impl Gallery {
         let color_profile =
             self.extract_color_profile_from_bytes(&image_data, ext.as_ref().map(|e| e.as_str()));
 
+        let jpeg_gain_map = if ext.as_ref().is_some_and(FileExtension::is_jpeg) {
+            Some(
+                self.inspect_jpeg_gain_map(relative_path, &image_data)
+                    .await?,
+            )
+        } else {
+            None
+        };
+
         Ok(ImageMetadata {
             dimensions,
             capture_date,
@@ -1497,7 +1513,53 @@ impl Gallery {
             color_profile,
             preview_ready: false,
             transformed,
+            jpeg_gain_map,
         })
+    }
+
+    pub(crate) async fn jpeg_has_gain_map(&self, path: &str) -> Result<bool, super::GalleryError> {
+        if !FileExtension::from_path(path).is_some_and(|ext| ext.is_jpeg()) {
+            return Ok(false);
+        }
+
+        if let Some(present) = self
+            .image_cache
+            .read_all()
+            .await
+            .get(path)
+            .and_then(|metadata| metadata.jpeg_gain_map)
+        {
+            return Ok(present);
+        }
+
+        let header = self
+            .source_storage
+            .read_header(path, header_sizes::JPEG_EXIF)
+            .await?;
+        self.inspect_jpeg_gain_map(path, &header).await
+    }
+
+    async fn inspect_jpeg_gain_map(
+        &self,
+        path: &str,
+        header: &[u8],
+    ) -> Result<bool, super::GalleryError> {
+        use tenrankai_image::formats::jpeg::JpegGainMap;
+
+        if header.len() < header_sizes::JPEG_EXIF as usize {
+            return Ok(JpegGainMap::is_present(header));
+        }
+        if !JpegGainMap::has_mpf(header) && JpegGainMap::has_complete_header(header) {
+            return Ok(false);
+        }
+        if JpegGainMap::is_present(header) {
+            return Ok(true);
+        }
+
+        // A large JPEG can have its MPF after other APP segments, and the
+        // auxiliary image itself usually starts well after the primary header.
+        let data = self.source_storage.read(path).await?;
+        Ok(JpegGainMap::is_present(&data))
     }
 
     /// Read image data optimized for metadata extraction.

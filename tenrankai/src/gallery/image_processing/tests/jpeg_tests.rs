@@ -16,6 +16,7 @@ async fn create_test_gallery() -> (Gallery, TempDir) {
         source_directory: temp_dir.path().to_string_lossy().to_string(),
         cache_directory: cache_dir.to_string_lossy().to_string(),
         image_indexing: ImageIndexingMode::Filename,
+        tiles: Some(crate::config::TileConfig { tile_size: 128 }),
         ..Default::default()
     };
 
@@ -284,4 +285,104 @@ async fn test_icc_profile_extraction_from_jpeg() {
     if profile_name.is_some() {
         println!("Extracted profile name: {:?}", profile_name);
     }
+}
+
+#[tokio::test]
+async fn test_hdr_jpeg_serves_gain_maps_in_previews_and_tiles() {
+    use axum::body::to_bytes;
+    use axum::http::{
+        HeaderMap, StatusCode,
+        header::{CONTENT_TYPE, VARY},
+    };
+    use tenrankai_image::formats::jpeg::JpegGainMap;
+
+    let (mut gallery, temp_dir) = create_test_gallery().await;
+    let original = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/jpeg-gain-map/paris_exif_xmp_gainmap_bigendian.jpg"
+    ));
+    gallery.config.pregenerate = Some(crate::config::PregenerateConfig {
+        formats: crate::config::PregenerateFormats {
+            jpeg: false,
+            webp: true,
+            avif: false,
+        },
+        sizes: crate::config::PregenerateSizes {
+            thumbnail: true,
+            gallery: false,
+            medium: false,
+            large: false,
+        },
+        tiles: false,
+    });
+    let path = "hdr.JPG";
+    std::fs::write(temp_dir.path().join(path), original).unwrap();
+
+    // A cached WebP from before HDR support must not be served.
+    gallery
+        .pregenerate_image_cache(path, &Default::default())
+        .await
+        .unwrap();
+    let cache_files = gallery.load_cache_file_set().await;
+    assert!(cache_files.contains(&gallery.generate_cache_filename(
+        path,
+        "thumbnail",
+        "jpg",
+        false
+    )));
+    assert!(
+        !cache_files
+            .iter()
+            .any(|filename| filename.ends_with(".webp"))
+    );
+    assert!(gallery.update_preview_readiness(path, &cache_files).await);
+
+    let webp_key = gallery.generate_cache_filename(path, "thumbnail", "webp", false);
+    std::fs::write(temp_dir.path().join("cache").join(webp_key), b"stale WebP").unwrap();
+
+    for size in ["thumbnail", "tile_0_0@2x"] {
+        let response = gallery
+            .serve_image(path, Some(size.into()), "image/webp", &HeaderMap::new())
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CONTENT_TYPE], "image/jpeg");
+        assert_eq!(response.headers()[VARY], "Accept");
+        let jpeg = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(JpegGainMap::decode(&jpeg).is_some());
+        let image = image::load_from_memory(&jpeg).unwrap();
+        assert!(image.width() < image::load_from_memory(original).unwrap().width());
+    }
+
+    #[cfg(feature = "avif")]
+    {
+        let response = gallery
+            .serve_image(
+                path,
+                Some("thumbnail".into()),
+                "image/avif,image/webp",
+                &HeaderMap::new(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CONTENT_TYPE], "image/avif");
+        let avif = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let (_, info) = tenrankai_image::formats::avif::read_avif_info_from_bytes(&avif).unwrap();
+        let gain_map = info.gain_map_info.unwrap();
+        assert!(gain_map.gain_map_image.is_some());
+        for (actual, expected) in gain_map.max.into_iter().zip([3.5, 3.6, 3.7]) {
+            assert!((actual - expected).abs() < 1e-4);
+        }
+    }
+
+    let response = gallery
+        .serve_image(path, None, "image/webp", &HeaderMap::new())
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .as_ref(),
+        original
+    );
 }

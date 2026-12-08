@@ -49,6 +49,7 @@ fn heif_to_avif_info(heif_info: &tenrankai_image::HeifImageInfo) -> formats::avi
                 base_hdr_headroom: gm.base_hdr_headroom,
                 alternate_hdr_headroom: gm.alternate_hdr_headroom,
                 use_base_color_space: gm.use_base_color_space,
+                alternate_icc_profile: gm.alternate_icc_profile.clone(),
                 gain_map_image: gm.gain_map_image.clone(),
             }),
         exif_data: heif_info.exif_data.clone(),
@@ -70,6 +71,7 @@ pub struct LoadedImage {
     /// HEIF/HEIC-specific metadata including gain maps and HDR info
     #[cfg(feature = "heif")]
     pub heif_info: Option<tenrankai_image::HeifImageInfo>,
+    pub jpeg_gain_map: Option<tenrankai_image::formats::jpeg::JpegGainMap>,
     /// The original format of the loaded image
     pub format: Option<ImageFormat>,
     /// The original path of the image (for error messages)
@@ -86,6 +88,7 @@ impl LoadedImage {
             avif_info: None,
             #[cfg(feature = "heif")]
             heif_info: None,
+            jpeg_gain_map: None,
             format: None,
             source_path,
         }
@@ -151,6 +154,9 @@ impl LoadedImage {
             avif_info: None,
             #[cfg(feature = "heif")]
             heif_info: None,
+            jpeg_gain_map: (detected_format == Some(ImageFormat::Jpeg))
+                .then(|| tenrankai_image::formats::jpeg::JpegGainMap::decode(data))
+                .flatten(),
             format: detected_format,
             source_path: std::path::PathBuf::from(source_path_hint),
         })
@@ -174,6 +180,7 @@ impl LoadedImage {
             avif_info,
             #[cfg(feature = "heif")]
             heif_info: None,
+            jpeg_gain_map: None,
             format: Some(ImageFormat::Avif),
             source_path: std::path::PathBuf::from(source_path_hint),
         })
@@ -198,6 +205,7 @@ impl LoadedImage {
                     #[cfg(feature = "avif")]
                     avif_info: None,
                     heif_info: Some(heif_info),
+                    jpeg_gain_map: None,
                     format: None, // image crate doesn't have HEIF variant
                     source_path: std::path::PathBuf::from(source_path_hint),
                 })
@@ -244,6 +252,13 @@ impl LoadedImage {
             self.image = self
                 .image
                 .resize(final_width, final_height, FilterType::Lanczos3);
+
+            if let Some(gain_map) = &mut self.jpeg_gain_map {
+                gain_map.resize(
+                    (orig_width, orig_height),
+                    (self.image.width(), self.image.height()),
+                );
+            }
 
             // Resize gain map if present (AVIF only)
             #[cfg(feature = "avif")]
@@ -403,6 +418,29 @@ impl LoadedImage {
         webp_quality: f32,
     ) -> Result<Vec<u8>, tenrankai_image::ImageError> {
         use crate::gallery::image_processing::formats;
+
+        if let Some(gain_map) = &self.jpeg_gain_map {
+            match format {
+                OutputFormat::Jpeg => {
+                    return gain_map.encode_jpeg(
+                        &self.image,
+                        jpeg_quality,
+                        self.icc_profile.as_deref(),
+                    );
+                }
+                OutputFormat::WebP => {
+                    return Err(tenrankai_image::ImageError::Processing(
+                        "WebP does not support JPEG HDR gain maps".into(),
+                    ));
+                }
+                #[cfg(feature = "avif")]
+                OutputFormat::Avif => {
+                    let info = gain_map.avif_info(self.icc_profile.as_deref());
+                    return formats::avif::encode_with_info(&self.image, 85, 6, Some(&info));
+                }
+                OutputFormat::Png => {}
+            }
+        }
 
         match format {
             OutputFormat::Jpeg => formats::jpeg::encode_with_profile(

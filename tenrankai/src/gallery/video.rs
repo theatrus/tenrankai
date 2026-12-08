@@ -228,6 +228,7 @@ impl Gallery {
             color_profile: None,
             preview_ready: record.as_ref().is_some_and(|r| r.poster_ready),
             transformed: false,
+            jpeg_gain_map: None,
         }
     }
 

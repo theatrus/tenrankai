@@ -107,17 +107,14 @@ impl Gallery {
             return ApiResponse::Forbidden.into_response();
         }
 
-        // Note: We defer the source existence check until we actually need to access
-        // the source file. If serving from cache, we skip the check for better performance.
-
-        let output_format = self.determine_output_format(accept_header, relative_path);
-        debug!(
-            "Serving image: {}, output format: {:?}",
-            relative_path, output_format
-        );
-
         // Handle resized images
         if let Some(size) = size.as_deref() {
+            let mut output_format = self.determine_output_format(accept_header, relative_path);
+            if output_format == super::types::OutputFormat::WebP
+                && self.jpeg_has_gain_map(relative_path).await.unwrap_or(true)
+            {
+                output_format = super::types::OutputFormat::Jpeg;
+            }
             // Check if this is a tile request (including @2x)
             let is_retina_tile = size.ends_with("@2x") && size.starts_with("tile_");
             let size_to_parse = if is_retina_tile {
@@ -154,7 +151,7 @@ impl Gallery {
                     {
                         let mime_type = output_format.mime_type();
                         return self
-                            .serve_from_cache_storage(&cache_filename, mime_type, request_headers)
+                            .serve_image_derivative(&cache_filename, mime_type, request_headers)
                             .await;
                     }
 
@@ -162,16 +159,15 @@ impl Gallery {
                     // Note: For retina, we use the same tile coordinates but cache with @2x suffix
                     debug!("Generating tile ({}, {}) retina={}", x, y, is_retina_tile);
 
-                    match self.get_image_tile(relative_path, x, y).await {
+                    match self
+                        .get_image_tile(relative_path, x, y, is_retina_tile, output_format)
+                        .await
+                    {
                         Ok(_) => {
                             // Tile was generated and written to storage, serve it
                             let mime_type = output_format.mime_type();
                             return self
-                                .serve_from_cache_storage(
-                                    &cache_filename,
-                                    mime_type,
-                                    request_headers,
-                                )
+                                .serve_image_derivative(&cache_filename, mime_type, request_headers)
                                 .await;
                         }
                         Err(e) => {
@@ -204,7 +200,7 @@ impl Gallery {
                         debug!("Serving cached image: {}", cache_filename);
                         let mime_type = output_format.mime_type();
                         return self
-                            .serve_from_cache_storage(&cache_filename, mime_type, request_headers)
+                            .serve_image_derivative(&cache_filename, mime_type, request_headers)
                             .await;
                     }
 
@@ -217,11 +213,7 @@ impl Gallery {
                             // Image was generated and written to storage, serve it
                             let mime_type = output_format.mime_type();
                             return self
-                                .serve_from_cache_storage(
-                                    &cache_filename,
-                                    mime_type,
-                                    request_headers,
-                                )
+                                .serve_image_derivative(&cache_filename, mime_type, request_headers)
                                 .await;
                         }
                         Err(e) => {
@@ -236,8 +228,30 @@ impl Gallery {
         }
 
         // Serve original file from source storage
-        self.serve_from_source_storage(relative_path, request_headers)
-            .await
+        let mut response = self
+            .serve_from_source_storage(relative_path, request_headers)
+            .await;
+        if size.is_some() {
+            response
+                .headers_mut()
+                .append(header::VARY, axum::http::HeaderValue::from_static("Accept"));
+        }
+        response
+    }
+
+    async fn serve_image_derivative(
+        &self,
+        cache_key: &str,
+        mime_type: &str,
+        request_headers: &HeaderMap,
+    ) -> Response {
+        let mut response = self
+            .serve_from_cache_storage(cache_key, mime_type, request_headers)
+            .await;
+        response
+            .headers_mut()
+            .append(header::VARY, axum::http::HeaderValue::from_static("Accept"));
+        response
     }
 
     /// Serve file from source storage with streaming
