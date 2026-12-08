@@ -355,46 +355,21 @@ impl Gallery {
         Ok(cache_path)
     }
 
-    /// Get a specific tile from an image (tiles are always AVIF/WebP based on feature flags)
+    /// Get a specific tile from an image using the negotiated format.
     pub(crate) async fn get_image_tile(
         &self,
         relative_path: &str,
         tile_x: u32,
         tile_y: u32,
+        is_retina: bool,
+        output_format: OutputFormat,
     ) -> Result<PathBuf, GalleryError> {
-        // Get default tile size from config
         let tile_size = self
             .config
             .tiles
             .as_ref()
-            .map(|tc| tc.tile_size)
-            .unwrap_or(1024);
-
-        self.get_image_tile_with_size(relative_path, tile_x, tile_y, tile_size)
-            .await
-    }
-
-    /// Get a specific tile from an image with custom size (for retina)
-    /// Note: Tiles are always AVIF (or WebP fallback) regardless of source format
-    pub(crate) async fn get_image_tile_with_size(
-        &self,
-        relative_path: &str,
-        tile_x: u32,
-        tile_y: u32,
-        tile_size: u32,
-    ) -> Result<PathBuf, GalleryError> {
-        // Check if tiles are configured
-        let _tile_config = self
-            .config
-            .tiles
-            .as_ref()
-            .ok_or(GalleryError::InvalidPath)?;
-
-        // Tiles are always AVIF for best compression and quality (WebP if AVIF is disabled)
-        let output_format = crate::gallery::cache::TILE_FORMAT;
-
-        // Generate cache filename for this specific tile
-        let is_retina = false; // This function handles base tiles, not retina
+            .ok_or(GalleryError::InvalidPath)?
+            .tile_size;
         let cache_filename = crate::gallery::cache::generate_tile_cache_filename(
             relative_path,
             tile_x,
@@ -414,7 +389,12 @@ impl Gallery {
         }
 
         // Use deduplicator to ensure we only generate tiles once per image
-        let task_key = format!("tile_generation:{}:{}", relative_path, tile_size);
+        let task_key = format!(
+            "tile_generation:{}:{}:{}",
+            relative_path,
+            tile_size,
+            output_format.extension()
+        );
         let handle = self.task_deduplicator.should_execute(task_key).await;
 
         if handle.is_executor() {
@@ -643,6 +623,18 @@ fn process_all_tiles_from_storage(
                 // Preserve ICC profile
                 tile_loaded_image.icc_profile = loaded_image.icc_profile.clone();
                 tile_loaded_image.format = loaded_image.format;
+                tile_loaded_image.jpeg_gain_map =
+                    loaded_image.jpeg_gain_map.as_ref().map(|gain_map| {
+                        gain_map.crop(
+                            (resized_width, resized_height),
+                            (
+                                tile_start_x,
+                                tile_start_y,
+                                tile_actual_width,
+                                tile_actual_height,
+                            ),
+                        )
+                    });
 
                 // Handle gain map extraction for AVIF tiles
                 #[cfg(feature = "avif")]

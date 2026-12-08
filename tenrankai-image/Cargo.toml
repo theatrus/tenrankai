@@ -17,6 +17,9 @@ image.workspace = true
 imageproc.workspace = true
 flate2.workspace = true
 rgb.workspace = true
+roxmltree = "0.21"
+ultrahdr-core = "0.4.1"
+ultrahdr-rs = "0.3.5"
 
 # Font rendering
 ab_glyph.workspace = true

@@ -1,9 +1,15 @@
-use image::{DynamicImage, ImageEncoder, codecs::jpeg::JpegEncoder};
-use std::io::Read;
+use image::{
+    DynamicImage, ImageDecoder, ImageEncoder,
+    codecs::jpeg::{JpegDecoder, JpegEncoder},
+};
+use std::io::{Cursor, Read};
 use std::path::Path;
 use tracing::debug;
 
 use crate::error::ImageError;
+
+mod gain_map;
+pub use gain_map::JpegGainMap;
 
 /// Extract ICC profile from JPEG file
 pub fn extract_icc_profile(path: &Path) -> Option<Vec<u8>> {
@@ -22,51 +28,11 @@ pub fn extract_icc_profile(path: &Path) -> Option<Vec<u8>> {
 
 /// Extract ICC profile from JPEG data in memory
 pub fn extract_icc_profile_from_bytes(buffer: &[u8]) -> Option<Vec<u8>> {
-    // Look for ICC profile in JPEG APP2 segments
-    // ICC profiles in JPEG are stored in APP2 markers with ICC_PROFILE identifier
-    let mut pos = 0;
-    while pos < buffer.len().saturating_sub(1) {
-        if buffer[pos] == 0xFF {
-            let marker = buffer[pos + 1];
-            if marker == 0xE2 {
-                // APP2 marker
-                if pos + 4 < buffer.len() {
-                    let segment_length =
-                        u16::from_be_bytes([buffer[pos + 2], buffer[pos + 3]]) as usize;
-                    if segment_length < 2 {
-                        pos += 2;
-                        continue;
-                    }
-                    if pos + 2 + segment_length <= buffer.len() {
-                        let segment_start = pos + 4;
-                        let segment_end = pos + 2 + segment_length;
-                        let segment_data = &buffer[segment_start..segment_end];
-
-                        // Check for ICC_PROFILE identifier
-                        if segment_data.len() > 12 && segment_data.starts_with(b"ICC_PROFILE\0") {
-                            // ICC profile data starts after the identifier and 2 sequence bytes
-                            let icc_data = &segment_data[14..];
-                            if !icc_data.is_empty() {
-                                debug!("Found ICC profile in JPEG: {} bytes", icc_data.len());
-                                return Some(icc_data.to_vec());
-                            }
-                        }
-                        pos = segment_end;
-                    } else {
-                        pos += 2;
-                    }
-                } else {
-                    pos += 2;
-                }
-            } else {
-                pos += 2;
-            }
-        } else {
-            pos += 1;
-        }
-    }
-
-    None
+    JpegDecoder::new(Cursor::new(buffer))
+        .ok()?
+        .icc_profile()
+        .ok()
+        .flatten()
 }
 
 /// Encode image as JPEG with optional ICC profile, returning bytes

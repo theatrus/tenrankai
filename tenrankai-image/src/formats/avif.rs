@@ -27,7 +27,7 @@ fn float_to_signed_fraction(val: f32) -> sys::avifSignedFraction {
     if val == 0.0 {
         sys::avifSignedFraction { n: 0, d: 1 }
     } else {
-        let d = 1000u32;
+        let d = (1_000_000.0 / val.abs().max(1.0)).max(1.0) as u32;
         let n = (val * d as f32).round() as i32;
         sys::avifSignedFraction { n, d }
     }
@@ -37,7 +37,7 @@ fn float_to_unsigned_fraction(val: f32) -> sys::avifUnsignedFraction {
     if val == 0.0 {
         sys::avifUnsignedFraction { n: 0, d: 1 }
     } else {
-        let d = 1000u32;
+        let d = (1_000_000.0 / val.abs().max(1.0)).max(1.0) as u32;
         let n = (val * d as f32).round() as u32;
         sys::avifUnsignedFraction { n, d }
     }
@@ -90,6 +90,7 @@ pub struct GainMapInfo {
     pub base_hdr_headroom: f32,      // Base HDR headroom
     pub alternate_hdr_headroom: f32, // Alternate HDR headroom
     pub use_base_color_space: bool,  // Whether to use base color space
+    pub alternate_icc_profile: Option<Vec<u8>>,
     pub gain_map_image: Option<DynamicImage>, // The actual gain map image data
 }
 
@@ -432,6 +433,8 @@ pub fn read_avif_info_from_bytes(data: &[u8]) -> Result<(DynamicImage, AvifImage
                 base_hdr_headroom: unsigned_fraction_to_float(&gm.baseHdrHeadroom),
                 alternate_hdr_headroom: unsigned_fraction_to_float(&gm.alternateHdrHeadroom),
                 use_base_color_space: gm.useBaseColorSpace != 0,
+                alternate_icc_profile: (!gm.altICC.data.is_null() && gm.altICC.size > 0)
+                    .then(|| std::slice::from_raw_parts(gm.altICC.data, gm.altICC.size).to_vec()),
                 gain_map_image,
             })
         } else {
@@ -938,6 +941,17 @@ fn encode_with_profile_and_color(
                     float_to_unsigned_fraction(gm_info.alternate_hdr_headroom);
                 gm.useBaseColorSpace = if gm_info.use_base_color_space { 1 } else { 0 };
 
+                if let Some(icc) = &gm_info.alternate_icc_profile {
+                    let result = sys::avifRWDataSet(&mut gm.altICC, icc.as_ptr(), icc.len());
+                    if result != sys::AVIF_RESULT_OK {
+                        sys::avifGainMapDestroy(gain_map);
+                        sys::avifImageDestroy(avif_image);
+                        return Err(ImageError::Processing(
+                            "Failed to set alternate ICC profile".into(),
+                        ));
+                    }
+                }
+
                 // Create gain map image
                 let (gm_width, gm_height) = gm_image.dimensions();
                 let gm_bit_depth = if matches!(
@@ -956,7 +970,11 @@ fn encode_with_profile_and_color(
                     gm_width,
                     gm_height,
                     gm_bit_depth,
-                    sys::AVIF_PIXEL_FORMAT_YUV420,
+                    if gm_image.color().channel_count() == 1 {
+                        sys::AVIF_PIXEL_FORMAT_YUV400
+                    } else {
+                        sys::AVIF_PIXEL_FORMAT_YUV444
+                    },
                 );
 
                 if !gm.image.is_null() {

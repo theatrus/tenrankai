@@ -2723,6 +2723,7 @@ roles = ["viewer"]
                         color_profile: Some("sRGB".to_string()),
                         preview_ready: true,
                         transformed: false,
+                        jpeg_gain_map: None,
                     },
                 )
                 .await;
@@ -2800,6 +2801,7 @@ roles = ["viewer"]
                         color_profile: Some("sRGB".to_string()),
                         preview_ready: true,
                         transformed: false,
+                        jpeg_gain_map: None,
                     },
                 )
                 .await;

@@ -977,7 +977,7 @@ All sizes support @2x variants for high-DPI displays.
 
 Tenrankai preserves ICC color profiles and HDR metadata throughout the image processing pipeline:
 
-- **JPEG**: Extracts and preserves ICC profiles from source images
+- **JPEG**: Preserves ICC profiles and HDR gain maps in resized JPEG and AVIF images. HDR JPEGs use JPEG when the client does not advertise AVIF support.
 - **PNG**: Extracts ICC profiles from iCCP chunks and preserves transparency
 - **WebP**: Embeds ICC profiles using libwebp-sys WebPMux API
 - **AVIF** (when built with AVIF feature): Full HDR support with advanced features:

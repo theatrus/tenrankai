@@ -562,6 +562,7 @@ fn extract_gain_map_info(
                         base_hdr_headroom: base_headroom,
                         alternate_hdr_headroom: alt_headroom,
                         use_base_color_space: use_base,
+                        alternate_icc_profile: None,
                         gain_map_image,
                     }),
                 );

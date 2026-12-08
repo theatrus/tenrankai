@@ -322,6 +322,8 @@ pub(crate) struct ImageMetadata {
     pub preview_ready: bool,
     #[serde(default)]
     pub transformed: bool,
+    #[serde(default)]
+    pub jpeg_gain_map: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

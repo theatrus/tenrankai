@@ -1,5 +1,6 @@
 use super::Gallery;
 use super::image_processing::OutputFormat;
+use super::path_utils::FileExtension;
 use super::types::ImageSize;
 use crate::{CacheType, FormatCoverage};
 use futures::stream::{self, StreamExt};
@@ -32,6 +33,7 @@ pub fn generate_tile_cache_filename(
     let mut hasher = Sha256::new();
     hasher.update(path);
     hasher.update(&cache_key);
+    hasher.update(jpeg_derivative_revision(path, format));
     let hash = hex::encode(hasher.finalize());
 
     // Make the filename somewhat readable
@@ -43,6 +45,16 @@ pub fn generate_tile_cache_filename(
         hash,
         format
     )
+}
+
+fn jpeg_derivative_revision(path: &str, format: &str) -> &'static str {
+    if matches!(format, "jpg" | "avif")
+        && FileExtension::from_path(path).is_some_and(|ext| ext.is_jpeg())
+    {
+        "_jpeg_gain_map_v1"
+    } else {
+        ""
+    }
 }
 
 pub(crate) const CACHE_FORMATS: [&str; 4] = ["jpg", "webp", "png", "avif"];
@@ -433,6 +445,7 @@ impl Gallery {
             cache_key.push_str(hash);
         }
 
+        cache_key.push_str(jpeg_derivative_revision(path, format));
         self.generate_cache_key(path, &cache_key)
     }
 
@@ -491,14 +504,16 @@ impl Gallery {
         for tile_y in 0..grid {
             for tile_x in 0..grid {
                 for is_retina in [false, true] {
-                    filenames.push(generate_tile_cache_filename(
-                        image_path,
-                        tile_x,
-                        tile_y,
-                        tile_config.tile_size,
-                        is_retina,
-                        TILE_FORMAT.extension(),
-                    ));
+                    for format in CACHE_FORMATS {
+                        filenames.push(generate_tile_cache_filename(
+                            image_path,
+                            tile_x,
+                            tile_y,
+                            tile_config.tile_size,
+                            is_retina,
+                            format,
+                        ));
+                    }
                 }
             }
         }
@@ -575,17 +590,17 @@ impl Gallery {
     }
 
     /// Get formats to pregenerate based on config
-    fn get_pregenerate_formats(&self) -> Vec<OutputFormat> {
+    fn get_pregenerate_formats(&self, jpeg_has_gain_map: bool) -> Vec<OutputFormat> {
         let config = match &self.config.pregenerate {
             Some(c) => c,
             None => return Vec::new(),
         };
 
         let mut formats = Vec::new();
-        if config.formats.jpeg {
+        if config.formats.jpeg || (jpeg_has_gain_map && config.formats.webp) {
             formats.push(OutputFormat::Jpeg);
         }
-        if config.formats.webp {
+        if config.formats.webp && !jpeg_has_gain_map {
             formats.push(OutputFormat::WebP);
         }
         #[cfg(feature = "avif")]
@@ -625,7 +640,8 @@ impl Gallery {
             .into_iter()
             .filter(|s| !s.is_tile())
             .collect();
-        let allowed_formats = self.get_pregenerate_formats();
+        let allowed_formats = self
+            .get_pregenerate_formats(self.jpeg_has_gain_map(relative_path).await.unwrap_or(true));
         if sizes.is_empty() || allowed_formats.is_empty() {
             return true;
         }
@@ -674,7 +690,8 @@ impl Gallery {
         }
 
         let sizes = self.get_pregenerate_sizes();
-        let allowed_formats = self.get_pregenerate_formats();
+        let allowed_formats = self
+            .get_pregenerate_formats(self.jpeg_has_gain_map(relative_path).await.unwrap_or(true));
 
         if sizes.is_empty() || allowed_formats.is_empty() {
             return Ok(());
@@ -785,6 +802,12 @@ impl Gallery {
             return Ok(());
         }
 
+        let format =
+            if TILE_FORMAT == OutputFormat::WebP && self.jpeg_has_gain_map(relative_path).await? {
+                OutputFormat::Jpeg
+            } else {
+                TILE_FORMAT
+            };
         // Fast check: see if tiles already exist using the cache_files set
         // We check for tile (0,0) as a representative - if it exists, all tiles should exist
         let first_tile_filename = generate_tile_cache_filename(
@@ -793,7 +816,7 @@ impl Gallery {
             0,
             tile_size,
             false, // non-retina
-            TILE_FORMAT.extension(),
+            format.extension(),
         );
 
         if cache_files.contains(&first_tile_filename) {
@@ -809,7 +832,10 @@ impl Gallery {
         }
 
         // Just request tile 0,0 - the backend will generate all tiles
-        match self.get_image_tile(relative_path, 0, 0).await {
+        match self
+            .get_image_tile(relative_path, 0, 0, false, format)
+            .await
+        {
             Ok(_) => {
                 info!(
                     "Pre-generated all tiles ({}x{} grid) for {}",
@@ -1212,9 +1238,13 @@ impl Gallery {
                 continue;
             }
 
+            let jpeg_has_gain_map = self.jpeg_has_gain_map(&image_path).await.unwrap_or(true);
             for &size in sizes {
                 let coverage = self.check_format_coverage_fast(&image_path, size, &cache_files);
-                let missing = coverage.missing_formats(&image_path);
+                let mut missing = coverage.missing_formats(&image_path);
+                if jpeg_has_gain_map {
+                    missing.retain(|format| *format != OutputFormat::WebP);
+                }
                 if !missing.is_empty() {
                     missing_formats.insert((image_path.clone(), size), missing);
                 }
@@ -1515,6 +1545,7 @@ mod tests {
                     color_profile: None,
                     preview_ready: false,
                     transformed: false,
+                    jpeg_gain_map: None,
                 },
             )
             .await;
@@ -1779,6 +1810,7 @@ Hidden folder
             color_profile: None,
             preview_ready: false,
             transformed: false,
+            jpeg_gain_map: None,
         };
 
         {
@@ -1840,6 +1872,7 @@ Hidden folder
             color_profile: None,
             preview_ready: false,
             transformed: false,
+            jpeg_gain_map: None,
         };
 
         {
@@ -1952,6 +1985,7 @@ Hidden folder
             color_profile: None,
             preview_ready: false,
             transformed: false,
+            jpeg_gain_map: None,
         };
 
         {
@@ -2052,6 +2086,7 @@ Hidden folder
             color_profile: None,
             preview_ready: false,
             transformed: false,
+            jpeg_gain_map: None,
         };
         gallery
             .image_cache
@@ -2149,6 +2184,7 @@ Hidden folder
             color_profile: None,
             preview_ready: false,
             transformed: false,
+            jpeg_gain_map: None,
         };
         gallery
             .image_cache
@@ -2304,6 +2340,7 @@ Hidden folder
             color_profile: None,
             preview_ready: false,
             transformed: false,
+            jpeg_gain_map: None,
         };
         gallery
             .image_cache
@@ -2316,11 +2353,11 @@ Hidden folder
         };
 
         let known = gallery.tile_cache_filenames("known.jpg").await;
-        assert_eq!(known.len(), 2 * 2 * 2);
+        assert_eq!(known.len(), 2 * 2 * 2 * super::CACHE_FORMATS.len());
         assert!(known.contains(&tile("known.jpg", 1, 1, true)));
 
         let unknown = gallery.tile_cache_filenames("unknown.jpg").await;
-        assert_eq!(unknown.len(), 16 * 16 * 2);
+        assert_eq!(unknown.len(), 16 * 16 * 2 * super::CACHE_FORMATS.len());
         assert!(unknown.contains(&tile("unknown.jpg", 15, 15, false)));
     }
 }
