@@ -25,7 +25,7 @@
     "help": "echo 'Development: npm run dev (+ cargo run in another terminal)'"
   },
   "dependencies": {
-    "@seiza/astro-overlay": "^0.6.0",
+    "@seiza/astro-overlay": "^0.7.0",
     "@tiptap/core": "^3.22.5",
     "@tiptap/extension-image": "^3.27.1",
     "@tiptap/extension-link": "^3.23.6",
@@ -44,18 +44,18 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",
-    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
     "@types/react": "^19.2.15",
     "@types/react-dom": "^19.2.3",
     "@types/turndown": "^5.0.6",
-    "@types/web": "^0.0.358",
+    "@types/web": "^0.0.368",
     "@vitejs/plugin-react": "^6.0.2",
-    "jsdom": "^30.1.2",
+    "jsdom": "^31.0.1",
     "msw": "^3.0.2",
-    "stylelint": "^17.12.0",
-    "stylelint-config-standard": "^40.0.0",
+    "stylelint": "^18.2.0",
+    "stylelint-config-standard": "^41.1.0",
     "typescript": "^7.0.2",
     "vite": "^8.0.14",
     "vitest": "^5.0.3"
