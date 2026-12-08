@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+
+- Refresh Cargo dependencies within the existing version ranges, including OpenSSL and reqwest.
+- Refresh the frontend and admin npm dependencies, including React and Vite.
+- Fix publication of versioned multi-architecture Docker images on Git tags.
+
+[Compare with v0.2.0](https://github.com/theatrus/tenrankai/compare/v0.2.0...v0.2.1)
+
 ## [0.2.0] - 2026-12-07
 
 ### Galleries and media

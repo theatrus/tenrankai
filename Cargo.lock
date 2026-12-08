@@ -5286,7 +5286,7 @@ dependencies = [
 
 [[package]]
 name = "tenrankai"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ab_glyph",
  "async-trait",
@@ -5358,7 +5358,7 @@ dependencies = [
 
 [[package]]
 name = "tenrankai-config-storage"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -5380,7 +5380,7 @@ dependencies = [
 
 [[package]]
 name = "tenrankai-email"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -5393,7 +5393,7 @@ dependencies = [
 
 [[package]]
 name = "tenrankai-image"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ab_glyph",
  "flate2",
@@ -5417,7 +5417,7 @@ dependencies = [
 
 [[package]]
 name = "tenrankai-metadata"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5435,7 +5435,7 @@ dependencies = [
 
 [[package]]
 name = "tenrankai-storage"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -5457,7 +5457,7 @@ dependencies = [
 
 [[package]]
 name = "tenrankai-users"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -5478,7 +5478,7 @@ dependencies = [
 
 [[package]]
 name = "tenrankai-video"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "fs2",
