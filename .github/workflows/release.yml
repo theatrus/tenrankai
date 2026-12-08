@@ -11,39 +11,53 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  TAG: ${{ github.ref_name }}
+
+permissions:
+  contents: read
 
 jobs:
   create-release:
     name: Create Release
     runs-on: ubuntu-latest
-    outputs:
-      upload_url: ${{ steps.create_release.outputs.upload_url }}
+    permissions:
+      contents: write
     steps:
-    - name: Create Release
-      id: create_release
-      uses: actions/create-release@v1
+    - uses: actions/checkout@v7
+    - name: Create draft release
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        tag_name: ${{ github.ref }}
-        release_name: Release ${{ github.ref }}
-        draft: false
-        prerelease: false
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if gh release view "$TAG" --json isDraft >/dev/null 2>&1; then
+          exit 0
+        fi
+        awk -v heading="## [${TAG#v}]" '
+          index($0, heading) == 1 { found = 1; next }
+          found && /^## / { exit }
+          found { print }
+        ' CHANGELOG.md > release-notes.md
+        if ! grep -q '[^[:space:]]' release-notes.md; then
+          echo "Missing changelog entry for $TAG" >&2
+          exit 1
+        fi
+        gh release create "$TAG" --verify-tag --draft --title "Tenrankai $TAG" --notes-file release-notes.md
 
   build-release:
     name: Build Release
     needs: create-release
+    permissions:
+      contents: write
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         build: [linux, macos-m1, windows]
         include:
         - build: linux
-          os: ubuntu-latest
+          os: ubuntu-24.04
           target: x86_64-unknown-linux-gnu
           archive-name: tenrankai-linux-x86_64.tar.gz
         - build: macos-m1
-          os: macos-latest
+          os: macos-15
           target: aarch64-apple-darwin
           archive-name: tenrankai-macos-aarch64.tar.gz
         - build: windows
@@ -55,15 +69,15 @@ jobs:
     - uses: actions/checkout@v7
 
     - name: Install build dependencies (Ubuntu/Linux)
-      if: matrix.os == 'ubuntu-latest'
+      if: matrix.os == 'ubuntu-24.04'
       run: |
         sudo apt-get update
-        sudo apt-get install -y nasm libheif-dev
+        sudo apt-get install -y cmake nasm pkg-config libssl-dev libheif-dev
 
     - name: Install build dependencies (macOS)
-      if: matrix.os == 'macos-latest'
+      if: matrix.os == 'macos-15'
       run: |
-        brew install nasm libheif
+        brew install cmake nasm pkgconf libheif
 
     - name: Install build dependencies (Windows - no AVIF)
       if: matrix.os == 'windows-latest'
@@ -98,19 +112,20 @@ jobs:
 
     - name: Build (Linux/macOS)
       if: matrix.os != 'windows-latest'
-      run: cargo build --release -p tenrankai --target ${{ matrix.target }}
+      run: cargo build --locked --release -p tenrankai --target ${{ matrix.target }}
 
     - name: Build (Windows - no AVIF)
       if: matrix.os == 'windows-latest'
       run: |
-        cargo build --release -p tenrankai --target ${{ matrix.target }} --no-default-features
+        cargo build --locked --release -p tenrankai --target ${{ matrix.target }} --no-default-features
 
     - name: Create archive (Linux/macOS)
       if: matrix.os != 'windows-latest'
       run: |
         mkdir archive
         cp target/${{ matrix.target }}/release/tenrankai archive/
-        cp README.md LICENSE archive/
+        cp -R README.md LICENSE config.example.toml config.d.example users.toml.example templates static archive/
+        archive/tenrankai --version
         tar -czf ${{ matrix.archive-name }} -C archive .
       
     - name: Create archive (Windows)
@@ -119,15 +134,27 @@ jobs:
       run: |
         New-Item -ItemType Directory -Force -Path archive
         Copy-Item -Path "target\${{ matrix.target }}\release\tenrankai.exe" -Destination "archive\"
-        Copy-Item -Path "README.md", "LICENSE" -Destination "archive\"
+        Copy-Item -Path README.md, LICENSE, config.example.toml, config.d.example, users.toml.example, templates, static -Recurse -Destination "archive\"
+        & ".\archive\tenrankai.exe" --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Compress-Archive -Path "archive\*" -DestinationPath "${{ matrix.archive-name }}"
 
-    - name: Upload Release Asset
-      uses: actions/upload-release-asset@v1
+    - name: Upload release archive
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ needs.create-release.outputs.upload_url }}
-        asset_path: ./${{ matrix.archive-name }}
-        asset_name: ${{ matrix.archive-name }}
-        asset_content_type: application/octet-stream
+        GH_TOKEN: ${{ github.token }}
+        ARCHIVE: ${{ matrix.archive-name }}
+      shell: bash
+      run: gh release upload "$TAG" "$ARCHIVE" --clobber
+
+  publish:
+    name: Publish Release
+    needs: build-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - name: Publish release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: gh release edit "$TAG" --draft=false --latest

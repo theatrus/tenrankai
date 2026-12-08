@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+### Galleries and media
+
+- Mix photos and videos in a gallery with poster thumbnails, filters, inline playback, and permission-aware downloads. Video preparation runs in the background and can be enabled per gallery.
+- Preserve HDR JPEG gain maps in resized previews and zoom tiles. Browsers receive AVIF when supported and gain-map JPEG otherwise. HEIC sources can also preserve their gain maps when converted to AVIF.
+- Choose masonry or square layouts with responsive column limits. On phones, browse neighboring images with a swipe and zoom in place.
+- Plate-solve astrophotography with Seiza and display object and transient overlays on gallery images and post embeds.
+
+### Site management
+
+- Manage galleries, users, uploads, metadata, and themes through the web admin.
+- Configure multiple sites in one instance and use local or S3-backed storage for media and site content.
+- Sign in with passkeys or email links. Set folder-level access and permissions for metadata, previews, and original downloads.
+- Publish Markdown posts with categories, RSS feeds, social previews, and gallery embeds. Tenrankai generates per-site sitemaps for public content.
+
+### Upgrading from 0.1.x
+
+- Back up your configuration and user data. Start from the shipped `config.example.toml` and `config.d.example/` and move gallery, posts, template, and static-path settings into the per-site files in ConfigStorage.
+- Deploy the templates and static assets from the same release as the binary. The archives include both.
+- Linux binaries target Ubuntu 24.04 x86-64 and require the system OpenSSL and libheif runtime libraries. The macOS archive targets Apple silicon and uses Homebrew libheif. The Windows x86-64 build omits AVIF and HEIF support.
+- Install FFmpeg and FFprobe before enabling gallery video on a native install. The Docker image includes both.
+
+[Compare with v0.1.2](https://github.com/theatrus/tenrankai/compare/v0.1.2...v0.2.0)
+
+## Earlier development notes for this release
+
 ### Added
 - **Automatic `sitemap.xml`**: Generated per site at `/sitemap.xml` covering all publicly visible resources
   - Includes static pages (`pages/*.html.liquid`), publicly viewable gallery folders and image detail pages, and posts
