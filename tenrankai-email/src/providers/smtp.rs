@@ -63,6 +63,8 @@ fn parse_mailbox(address: &str) -> Result<Mailbox, EmailError> {
 fn build_message(message: EmailMessage) -> Result<Message, EmailError> {
     let mut builder = Message::builder()
         .from(parse_mailbox(&message.from)?)
+        // Generates one. Some receivers take mail without it for spam.
+        .message_id(None)
         .subject(message.subject);
     for to in &message.to {
         builder = builder.to(parse_mailbox(to)?);
@@ -180,6 +182,7 @@ mod tests {
             "From: Photos <photos@example.org>",
             "Reply-To: help@example.org",
             "Subject: Login",
+            "Message-ID: <",
             "Content-Type: multipart/alternative;",
             "plain body",
             "<p>html body</p>",
@@ -222,6 +225,26 @@ mod tests {
             ..config(25)
         });
         assert!(matches!(result, Err(EmailError::InvalidConfiguration(_))));
+    }
+
+    #[test]
+    fn test_punctuation_in_from_name() {
+        for name in [
+            "Foo, Inc.",
+            "Photos: Ann (test)",
+            r#"The "Best" \ Photos"#,
+            "J. <Smith>; [a@b]",
+            "Zoë, Photos",
+        ] {
+            let site = crate::SiteEmailConfig {
+                from_address: "photos@example.org".to_string(),
+                from_name: Some(name.to_string()),
+                reply_to: None,
+            };
+            let from = parse_mailbox(&site.format_from()).unwrap();
+            assert_eq!(from.name.as_deref(), Some(name));
+            assert_eq!(from.email.to_string(), "photos@example.org");
+        }
     }
 
     #[test]
