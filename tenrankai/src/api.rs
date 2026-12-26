@@ -146,6 +146,8 @@ pub struct GalleryApiResponse {
     pub share_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
 }
 
 /// Maximum number of navigation images to include in each direction
@@ -505,6 +507,7 @@ pub async fn gallery_api_handler_for_named(
         sort_direction: sort_direction.to_string(),
         share_url,
         base_url: app_state.base_url().map(String::from),
+        tag: None,
     }))
 }
 
@@ -1090,7 +1093,7 @@ pub async fn update_metadata_handler(
         debug!("Updated pick_status to: {:?}", metadata.pick_status);
     }
     if let Some(tags) = request.tags {
-        metadata.tags = tags;
+        metadata.tags = crate::metadata_storage::normalize_tags(tags);
     }
 
     metadata.update_modified(user);

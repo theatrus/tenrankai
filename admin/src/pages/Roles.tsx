@@ -32,6 +32,7 @@ const PERMISSION_CATEGORIES = [
     name: 'Metadata',
     permissions: [
       { key: 'can_read_metadata', label: 'Read metadata' },
+      { key: 'can_see_tags', label: 'See tags and tag pages' },
       { key: 'can_edit_content', label: 'Edit content' },
     ],
   },
@@ -98,6 +99,7 @@ function emptyPermissions(): RolePermissions {
     can_manage_images: false,
     can_set_picks: false,
     can_add_tags: false,
+    can_see_tags: false,
     can_use_zoom: false,
     can_use_tile_zoom: false,
     can_analyze_images: false,

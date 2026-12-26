@@ -193,34 +193,6 @@ impl Gallery {
         };
 
         for image_path in image_paths {
-            // Get the indexed identifier for this image
-            let url_identifier = self.build_url_identifier(image_path).await;
-
-            let thumbnail_url = self.build_thumbnail_url(&url_identifier);
-            let gallery_url = self.build_gallery_url(&url_identifier);
-
-            // Get metadata from image cache
-            let (dimensions, capture_date, modification_date) = {
-                let cache = self.image_cache.read_all().await;
-                if let Some(metadata) = cache.get(image_path) {
-                    (
-                        Some(metadata.dimensions),
-                        metadata.capture_date,
-                        metadata.modification_date,
-                    )
-                } else {
-                    (None, None, None)
-                }
-            };
-
-            let is_new = self.is_new(modification_date);
-
-            // Get the display name from the indexer
-            let display_name = {
-                let indexer = self.image_indexer.read().await;
-                indexer.get_display_name(image_path)
-            };
-
             // Load user metadata based on permissions
             // Use canonical path so all versions share the same metadata
             let canonical_path = super::grouping::canonical_metadata_path(image_path);
@@ -245,58 +217,17 @@ impl Gallery {
                 None
             };
 
-            items.push(GalleryItem {
-                media_kind: if tenrankai_video::is_video_path(image_path) {
-                    "video"
-                } else {
-                    "image"
-                },
-                video: self.video_info(image_path, &url_identifier, false).await,
-                name: display_name,
-                display_name: None,
-                description: None,
-                path: url_identifier,
-                file_path: Some(image_path.to_string()),
-                parent_path: Some(relative_path.to_string()),
-                is_directory: false,
-                thumbnail_url: Some(thumbnail_url),
-                gallery_url: Some(gallery_url),
-                preview_images: None,
-                item_count: None,
-                dimensions,
-                capture_date,
-                is_new,
-                user_metadata,
-            });
+            items.push(
+                self.build_image_item(image_path, relative_path, user_metadata)
+                    .await,
+            );
         }
 
         // Sort items using folder config for sort order
         let folder_config = cached.metadata.as_ref().map(|m| &m.config);
         self.sort_gallery_items(&mut items, folder_config);
 
-        // Reassign sequential display names after sorting so numbering matches
-        // the display order (capture date), not the alphabetical filename order
-        // used by the indexer. Only needed for modes that use "Image N" names.
-        if matches!(
-            self.config.image_indexing,
-            crate::config::ImageIndexingMode::UniqueId | crate::config::ImageIndexingMode::Sequence
-        ) {
-            let mut image_num = 1u64;
-            for item in items.iter_mut() {
-                if !item.is_directory {
-                    item.name = format!(
-                        "{} {}",
-                        if item.media_kind == "video" {
-                            "Video"
-                        } else {
-                            "Image"
-                        },
-                        image_num
-                    );
-                    image_num += 1;
-                }
-            }
-        }
+        self.number_image_names(&mut items);
 
         let resolver = crate::permissions::PermissionResolver::new(
             &self.config.permissions,
@@ -321,6 +252,185 @@ impl Gallery {
             items.iter().filter(|i| !i.is_directory).count()
         );
 
+        Ok(items)
+    }
+
+    async fn build_image_item(
+        &self,
+        image_path: &str,
+        folder_path: &str,
+        user_metadata: Option<crate::metadata_storage::ImageUserMetadata>,
+    ) -> GalleryItem {
+        let url_identifier = self.build_url_identifier(image_path).await;
+        let thumbnail_url = self.build_thumbnail_url(&url_identifier);
+        let gallery_url = self.build_gallery_url(&url_identifier);
+
+        let (dimensions, capture_date, modification_date) = {
+            let cache = self.image_cache.read_all().await;
+            if let Some(metadata) = cache.get(image_path) {
+                (
+                    Some(metadata.dimensions),
+                    metadata.capture_date,
+                    metadata.modification_date,
+                )
+            } else {
+                (None, None, None)
+            }
+        };
+
+        let display_name = {
+            let indexer = self.image_indexer.read().await;
+            indexer.get_display_name(image_path)
+        };
+
+        GalleryItem {
+            media_kind: if tenrankai_video::is_video_path(image_path) {
+                "video"
+            } else {
+                "image"
+            },
+            video: self.video_info(image_path, &url_identifier, false).await,
+            name: display_name,
+            display_name: None,
+            description: None,
+            path: url_identifier,
+            file_path: Some(image_path.to_string()),
+            parent_path: Some(folder_path.to_string()),
+            is_directory: false,
+            thumbnail_url: Some(thumbnail_url),
+            gallery_url: Some(gallery_url),
+            preview_images: None,
+            item_count: None,
+            dimensions,
+            capture_date,
+            is_new: self.is_new(modification_date),
+            user_metadata,
+        }
+    }
+
+    /// Reassign sequential display names after sorting so numbering matches
+    /// the display order (capture date), not the alphabetical filename order
+    /// used by the indexer. Only needed for modes that use "Image N" names.
+    fn number_image_names(&self, items: &mut [GalleryItem]) {
+        if !matches!(
+            self.config.image_indexing,
+            crate::config::ImageIndexingMode::UniqueId | crate::config::ImageIndexingMode::Sequence
+        ) {
+            return;
+        }
+        for (i, item) in items
+            .iter_mut()
+            .filter(|item| !item.is_directory)
+            .enumerate()
+        {
+            let kind = if item.media_kind == "video" {
+                "Video"
+            } else {
+                "Image"
+            };
+            item.name = format!("{} {}", kind, i + 1);
+        }
+    }
+
+    /// The images with a tag, from every folder that is listed and where
+    /// `user` may see tags.
+    pub(crate) async fn images_with_tag(
+        &self,
+        tag: &str,
+        user: Option<&str>,
+    ) -> Result<Vec<GalleryItem>, GalleryError> {
+        let mut folders = Vec::new();
+        {
+            let cache = self.folder_cache.read_all().await;
+            let mut queue = vec![String::new()];
+            while let Some(folder) = queue.pop() {
+                let Some(cached) = cache.get(&folder) else {
+                    continue;
+                };
+                // Hidden folders are not in `subdirectories`.
+                queue.extend(cached.subdirectories.iter().map(|name| {
+                    if folder.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{folder}/{name}")
+                    }
+                }));
+                let images: Vec<String> = if cached.image_groups.is_empty() {
+                    cached.images.clone()
+                } else {
+                    cached
+                        .image_groups
+                        .iter()
+                        .map(|group| group.primary_path.clone())
+                        .collect()
+                };
+                let hidden_images = cached
+                    .metadata
+                    .as_ref()
+                    .map(|m| m.config.hidden_images.clone())
+                    .unwrap_or_default();
+                folders.push((folder, images, hidden_images));
+            }
+        }
+
+        let mut candidates = Vec::new();
+        for (folder, images, hidden_images) in folders {
+            if images.is_empty() {
+                continue;
+            }
+            let permissions = self
+                .resolve_folder_permissions(&folder, user)
+                .await
+                .unwrap_or_default();
+            if !permissions.can_view || !permissions.shows_tags(user.is_some()) {
+                continue;
+            }
+            for image in images {
+                let filename = image.rsplit('/').next().unwrap_or(&image);
+                if !permissions.can_see_hidden && hidden_images.iter().any(|h| h == filename) {
+                    continue;
+                }
+                let is_video = tenrankai_video::is_video_path(&image);
+                if is_video && self.config.video.is_none() {
+                    continue;
+                }
+                let show_date = !is_video || permissions.can_see_exact_dates;
+                candidates.push((folder.clone(), image, show_date));
+            }
+        }
+
+        if self.is_pregeneration_enabled() {
+            let cache = self.image_cache.read_all().await;
+            candidates.retain(|(_, image, _)| {
+                tenrankai_video::is_video_path(image)
+                    || cache.get(image).is_some_and(|m| m.preview_ready)
+            });
+        }
+
+        let tagged = self
+            .user_metadata_storage
+            .filter_by_tag(
+                tag,
+                candidates
+                    .iter()
+                    .map(|(_, image, _)| super::grouping::canonical_metadata_path(image))
+                    .collect(),
+            )
+            .await?;
+
+        let mut items = Vec::new();
+        for (folder, image, show_date) in candidates {
+            if !tagged.contains(&super::grouping::canonical_metadata_path(&image)) {
+                continue;
+            }
+            let mut item = self.build_image_item(&image, &folder, None).await;
+            if !show_date {
+                item.capture_date = None;
+            }
+            items.push(item);
+        }
+        self.sort_gallery_items(&mut items, None);
+        self.number_image_names(&mut items);
         Ok(items)
     }
 
@@ -649,6 +759,7 @@ impl Gallery {
                     can_delete_own_comments: false,
                     can_set_picks: false,
                     can_add_tags: false,
+                    can_see_tags: false,
                     can_edit_any_comments: false,
                     can_delete_any_comments: false,
                     can_manage_images: false,
@@ -679,8 +790,19 @@ impl Gallery {
         // Load user metadata if the user has permission to see any part of it
         // Use canonical path so all versions share the same metadata
         let canonical_path = super::grouping::canonical_metadata_path(relative_path);
-        let user_metadata = if permissions.can_read_metadata || permissions.can_see_ai_analysis {
+        let user_metadata = if permissions.can_read_metadata
+            || permissions.can_see_ai_analysis
+            || permissions.can_see_tags
+        {
             match self.user_metadata_storage.load(&canonical_path).await {
+                Ok(Some(metadata))
+                    if !permissions.can_read_metadata && !permissions.can_see_ai_analysis =>
+                {
+                    Some(crate::metadata_storage::ImageUserMetadata {
+                        tags: metadata.tags,
+                        ..Default::default()
+                    })
+                }
                 Ok(Some(mut metadata)) => {
                     // Filter metadata based on permissions
                     if !permissions.can_read_metadata {
@@ -688,7 +810,9 @@ impl Gallery {
                         metadata.comments = vec![];
                         metadata.highlighted = false;
                         metadata.pick_status = None;
-                        metadata.tags = vec![];
+                        if !permissions.can_see_tags {
+                            metadata.tags = vec![];
+                        }
                         metadata.last_modified = None;
                         metadata.modified_by = None;
                     }

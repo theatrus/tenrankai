@@ -665,6 +665,17 @@ fn create_router(app_state: AppState, built_site: Arc<site::Site>) -> axum::Rout
             }),
         );
 
+        // All images with a tag
+        router = router.route(
+            &format!("{}/_tag/{{*tag}}", prefix),
+            axum::routing::get({
+                let name = name.clone();
+                move |state, tag: Path<String>, auth| {
+                    gallery::tag_handler_for_named(state, Path((name, tag.0)), auth)
+                }
+            }),
+        );
+
         // Image serving (legacy query parameter format)
         router = router.route(
             &format!("{}/image/{{*path}}", prefix),

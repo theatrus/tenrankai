@@ -754,6 +754,7 @@ pub async fn list_permission_groups(_admin: RequireAdmin) -> Json<PermissionGrou
             description: "Access to metadata and editing".to_string(),
             permissions: vec![
                 "can_read_metadata".to_string(),
+                "can_see_tags".to_string(),
                 "can_edit_content".to_string(),
             ],
         },
@@ -1715,6 +1716,7 @@ pub async fn get_site_permissions(
                                 can_manage_images: p.can_manage_images,
                                 can_set_picks: p.can_set_picks,
                                 can_add_tags: p.can_add_tags,
+                                can_see_tags: p.can_see_tags,
                                 can_use_zoom: p.can_use_zoom,
                                 can_use_tile_zoom: p.can_use_tile_zoom,
                                 can_analyze_images: p.can_analyze_images,
@@ -1815,6 +1817,7 @@ pub async fn update_site_permissions(
                             can_manage_images: role_dto.permissions.can_manage_images,
                             can_set_picks: role_dto.permissions.can_set_picks,
                             can_add_tags: role_dto.permissions.can_add_tags,
+                            can_see_tags: role_dto.permissions.can_see_tags,
                             can_use_zoom: role_dto.permissions.can_use_zoom,
                             can_use_tile_zoom: role_dto.permissions.can_use_tile_zoom,
                             can_analyze_images: role_dto.permissions.can_analyze_images,
@@ -2194,6 +2197,9 @@ pub async fn update_folder_permissions(
             }
             if role.permissions.can_add_tags {
                 perms_table.insert("can_add_tags", true.into());
+            }
+            if role.permissions.can_see_tags {
+                perms_table.insert("can_see_tags", true.into());
             }
             if role.permissions.can_use_zoom {
                 perms_table.insert("can_use_zoom", true.into());
@@ -2894,6 +2900,9 @@ pub async fn share_folder(
             }
             if role.permissions.can_add_tags {
                 perms_table.insert("can_add_tags", true.into());
+            }
+            if role.permissions.can_see_tags {
+                perms_table.insert("can_see_tags", true.into());
             }
             if role.permissions.can_use_zoom {
                 perms_table.insert("can_use_zoom", true.into());

@@ -447,6 +447,7 @@ impl ConfigStorageLoader {
             can_delete_own_comments: stored.can_delete_own_comments,
             can_set_picks: stored.can_set_picks,
             can_add_tags: stored.can_add_tags,
+            can_see_tags: stored.can_see_tags,
             can_edit_any_comments: stored.can_edit_any_comments,
             can_delete_any_comments: stored.can_delete_any_comments,
             can_manage_images: stored.can_manage_images,

@@ -22,7 +22,7 @@ pub use error::GalleryError;
 pub use handlers::{
     DownloadFolderQuery, download_folder_handler, gallery_handler_for_named,
     gallery_root_handler_for_named, image_detail_handler_for_named, image_handler_for_named,
-    image_handler_for_named_v2, raw_download_handler,
+    image_handler_for_named_v2, raw_download_handler, tag_handler_for_named,
 };
 pub use types::*;
 

@@ -1128,3 +1128,168 @@ async fn test_admin_gallery_permissions_include_roles() {
     assert!(roles.contains_key("viewer"), "Should have viewer role");
     assert!(roles.contains_key("admin"), "Should have admin role");
 }
+
+// ============================================================================
+// Tag Pages
+// ============================================================================
+
+fn set_viewer_permissions(
+    config: &mut SiteConfig,
+    set: impl Fn(&mut tenrankai::permissions::RolePermissions),
+) {
+    let gallery = &mut config.galleries.as_mut().unwrap()[0];
+    set(&mut gallery
+        .permissions
+        .roles
+        .get_mut("viewer")
+        .unwrap()
+        .permissions);
+}
+
+fn create_tagged_images(photos_dir: &std::path::Path, folders: &[(&str, &str)]) {
+    use image::{ImageBuffer, Rgb};
+
+    for (path, tags) in folders {
+        let path = photos_dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        ImageBuffer::from_pixel(20, 20, Rgb([10u8, 20, 30]))
+            .save(&path)
+            .unwrap();
+        std::fs::write(path.with_extension("toml"), format!("tags = [{tags}]\n")).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn test_tag_page_only_shows_images_the_visitor_may_see() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    set_viewer_permissions(&mut config, |p| p.can_see_tags = true);
+    let photos_dir =
+        std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+    create_tagged_images(
+        &photos_dir,
+        &[
+            ("root.jpg", "\"Sea\""),
+            ("other.jpg", "\"seaside\""),
+            ("trip/beach.jpg", "\"sea\", \"sand\""),
+            ("trip/secret.jpg", "\"sea\""),
+            ("private/vault.jpg", "\"sea\", \"vaulted\""),
+            ("private/deep/cellar.jpg", "\"sea\""),
+            ("unlisted/attic.jpg", "\"sea\""),
+        ],
+    );
+    create_folder_with_hidden_images(&photos_dir.join("trip"), &["secret.jpg"]);
+    std::fs::write(
+        photos_dir.join("private/_folder.md"),
+        "+++\n[permissions]\npublic_role = \"none\"\n+++\n",
+    )
+    .unwrap();
+    std::fs::write(
+        photos_dir.join("unlisted/_folder.md"),
+        "+++\nhidden = true\n+++\n",
+    )
+    .unwrap();
+
+    let server = TestServer::new(create_app(config, None).await);
+
+    let response = server.get("/gallery/_tag/SEA").await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    let html = response.text();
+    assert!(html.contains("root.jpg"));
+    assert!(html.contains("beach.jpg"));
+    for name in ["other", "secret", "vault", "cellar", "attic"] {
+        assert!(!html.contains(&format!("{name}.jpg")), "{name} is shown");
+    }
+
+    let response = server.get("/gallery/_tag/vaulted").await;
+    assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+
+    let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
+    let html = server
+        .get("/gallery/_tag/sea")
+        .add_header(header::COOKIE, HeaderValue::from_str(&cookie).unwrap())
+        .await
+        .text();
+    assert!(html.contains("secret.jpg"));
+    assert!(html.contains("root.jpg"));
+}
+
+#[tokio::test]
+async fn test_visitors_need_permission_to_see_tags() {
+    for (can_read_metadata, can_see_tags) in [(true, false), (false, true)] {
+        let temp_dir = TempDir::new().unwrap();
+        let mut config = create_admin_config_with_users(&temp_dir);
+        set_viewer_permissions(&mut config, |p| {
+            p.can_read_metadata = can_read_metadata;
+            p.can_see_tags = can_see_tags;
+        });
+        let photos_dir =
+            std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+        create_tagged_images(&photos_dir, &[("root.jpg", "\"sea\"")]);
+        std::fs::write(
+            photos_dir.join("root.toml"),
+            "tags = [\"sea\"]\nhighlighted = true\n",
+        )
+        .unwrap();
+        let server = TestServer::new(create_app(config, None).await);
+
+        let status = server.get("/gallery/_tag/sea").await.status_code();
+        assert_eq!(status == StatusCode::OK, can_see_tags);
+
+        if can_see_tags {
+            let json: serde_json::Value =
+                server.get("/api/gallery/main/image/root.jpg").await.json();
+            let metadata = &json["image"]["user_metadata"];
+            assert_eq!(metadata["tags"], serde_json::json!(["sea"]));
+            assert_eq!(metadata["highlighted"], false);
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_saved_tags_are_normalized_and_found_at_once() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    set_viewer_permissions(&mut config, |p| p.can_see_tags = true);
+    let photos_dir =
+        std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+    create_tagged_images(&photos_dir, &[("root.jpg", "\"sea\"")]);
+    let server = TestServer::new(create_app(config, None).await);
+    assert_eq!(
+        server.get("/gallery/_tag/sea").await.status_code(),
+        StatusCode::OK
+    );
+
+    let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
+    let nasty = "</script><b>\"x\"";
+    let json: serde_json::Value = server
+        .put("/api/gallery/main/metadata/root.jpg")
+        .add_header(header::COOKIE, HeaderValue::from_str(&cookie).unwrap())
+        .json(&serde_json::json!({ "tags": [" Black & White", "black & white", "", nasty] }))
+        .await
+        .json();
+    assert_eq!(
+        json["metadata"]["tags"],
+        serde_json::json!(["black & white", nasty])
+    );
+
+    assert_eq!(
+        server.get("/gallery/_tag/sea").await.status_code(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        server
+            .get("/gallery/_tag/black%20%26%20white")
+            .await
+            .status_code(),
+        StatusCode::OK
+    );
+    for url in [
+        "/gallery/_tag/%3C%2Fscript%3E%3Cb%3E%22x%22",
+        "/gallery/detail/root.jpg",
+    ] {
+        let response = server.get(url).await;
+        assert_eq!(response.status_code(), StatusCode::OK);
+        assert!(!response.text().contains("</script><b>"), "{url}");
+    }
+}

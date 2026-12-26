@@ -48,6 +48,8 @@ pub struct RolePermissions {
     pub can_set_picks: bool,
     #[serde(default)]
     pub can_add_tags: bool,
+    #[serde(default)]
+    pub can_see_tags: bool, // See tags and tag pages without can_read_metadata
 
     // Moderation permissions
     #[serde(default)]
@@ -79,6 +81,12 @@ pub struct RolePermissions {
 }
 
 impl RolePermissions {
+    /// Whether tags and tag pages are shown. `can_read_metadata` only covers
+    /// tags for signed-in users, so visitors need `can_see_tags`.
+    pub fn shows_tags(&self, signed_in: bool) -> bool {
+        self.can_see_tags || (signed_in && self.can_read_metadata)
+    }
+
     /// Create a new empty permission set
     pub fn new() -> Self {
         Self::default()
@@ -116,6 +124,7 @@ impl RolePermissions {
         self.can_delete_own_comments |= other.can_delete_own_comments;
         self.can_set_picks |= other.can_set_picks;
         self.can_add_tags |= other.can_add_tags;
+        self.can_see_tags |= other.can_see_tags;
 
         self.can_edit_any_comments |= other.can_edit_any_comments;
         self.can_delete_any_comments |= other.can_delete_any_comments;
@@ -161,6 +170,7 @@ impl RolePermissions {
             self.can_delete_own_comments = true;
             self.can_set_picks = true;
             self.can_add_tags = true;
+            self.can_see_tags = true;
 
             self.can_edit_any_comments = true;
             self.can_delete_any_comments = true;

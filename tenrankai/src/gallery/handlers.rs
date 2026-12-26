@@ -127,7 +127,7 @@ pub async fn gallery_handler_for_named(
 
     let (gallery_data_json, api_data) = match gallery_api_response {
         Ok(axum::Json(data)) => {
-            let json = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string());
+            let json = json_for_script(&data);
             (json, Some(data))
         }
         Err(_) => ("{}".to_string(), None),
@@ -310,6 +310,132 @@ pub async fn gallery_handler_for_named(
     }
 }
 
+/// The page with all images that have a tag
+#[axum::debug_handler(state = crate::AppState)]
+pub async fn tag_handler_for_named(
+    ResolvedState(app_state): ResolvedState,
+    Path((gallery_name, tag)): Path<(String, String)>,
+    auth: crate::login::OptionalAuth,
+) -> impl IntoResponse {
+    let gallery = match app_state.galleries().get(&gallery_name) {
+        Some(g) => g,
+        None => return ApiResponse::GalleryNotFound.into_response(),
+    };
+    if gallery.folder_cache.is_empty().await {
+        return ApiResponse::ServiceUnavailable.into_response();
+    }
+
+    let tag = crate::metadata_storage::normalize_tag(&tag);
+    let images = match gallery.images_with_tag(&tag, auth.username()).await {
+        Ok(images) => images,
+        Err(e) => {
+            error!("Failed to find the images with tag '{}': {}", tag, e);
+            return ApiResponse::InternalServerError.into_response();
+        }
+    };
+    if images.is_empty() {
+        return ApiResponse::NotFound.into_response();
+    }
+
+    // Themes print titles as HTML
+    let title = escape_html(&tag);
+    let breadcrumbs = vec![
+        super::BreadcrumbItem {
+            name: "Gallery".to_string(),
+            display_name: "Gallery".to_string(),
+            path: String::new(),
+            is_current: false,
+        },
+        super::BreadcrumbItem {
+            name: title.clone(),
+            display_name: title.clone(),
+            path: String::new(),
+            is_current: true,
+        },
+    ];
+    let config = gallery.get_config();
+    let permissions = crate::permissions::RolePermissions {
+        can_view: true,
+        ..Default::default()
+    };
+    let data = crate::api::GalleryApiResponse {
+        video_enabled: config.video.is_some(),
+        max_video_upload_bytes: 0,
+        site_name: app_state.site.name.clone(),
+        gallery_name: gallery_name.clone(),
+        gallery_path: String::new(),
+        is_root: false,
+        breadcrumbs: breadcrumbs.clone(),
+        directories: Vec::new(),
+        images: images.clone(),
+        folder_title: Some(tag.clone()),
+        folder_description: None,
+        folder_description_markdown: None,
+        permissions: permissions.clone(),
+        hidden_images: Vec::new(),
+        grid_mode: config.grid_mode.as_str().to_string(),
+        max_columns: config.max_columns.unwrap_or(2),
+        sort_order: super::types::SortOrder::default().to_string(),
+        sort_direction: super::types::SortDirection::default().to_string(),
+        share_url: None,
+        base_url: app_state.base_url().map(String::from),
+        tag: Some(tag.clone()),
+    };
+
+    let liquid_context = liquid::object!({
+        "site_name": app_state.site.name.clone(),
+        "gallery_name": gallery_name,
+        "gallery_url": config.url_prefix,
+        "gallery_path": "",
+        "breadcrumbs": breadcrumbs,
+        "images": images.clone(),
+        "items": images,
+        "gallery_data_json": json_for_script(&data),
+        "folder_title": title.clone(),
+        "folder_description": liquid::model::Value::Nil,
+        "folder_description_markdown": liquid::model::Value::Nil,
+        "page_title": title,
+        "meta_description": "",
+        "base_url": app_state.base_url(),
+        "og_title": tag,
+        "og_description": "",
+        "og_image": liquid::model::Value::Nil,
+        "og_image_width": liquid::model::Value::Nil,
+        "og_image_height": liquid::model::Value::Nil,
+        "twitter_card_type": "summary_large_image",
+        "is_authenticated": auth.is_authenticated(),
+        "current_user": auth.username().unwrap_or_default().to_string(),
+        "permissions": serde_json::to_value(&permissions).unwrap_or_else(|_| serde_json::json!({})),
+        "hidden_images_json": "[]",
+    });
+
+    match app_state
+        .template_engine()
+        .render_template(&config.gallery_template, liquid_context)
+        .await
+    {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => {
+            error!("Template rendering error: {}", e);
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// JSON that is safe inside a `<script>` element, whatever the text in it
+fn json_for_script<T: serde::Serialize>(data: &T) -> String {
+    serde_json::to_string(data)
+        .unwrap_or_else(|_| "{}".to_string())
+        .replace('<', "\\u003c")
+}
+
 #[axum::debug_handler(state = crate::AppState)]
 pub async fn image_detail_handler_for_named(
     ResolvedState(app_state): ResolvedState,
@@ -468,7 +594,7 @@ pub async fn image_detail_handler_for_named(
     .await;
 
     let image_detail_json = match image_detail_response {
-        Ok(axum::Json(data)) => serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string()),
+        Ok(axum::Json(data)) => json_for_script(&data),
         Err(_) => {
             // If API call fails, provide empty object
             "{}".to_string()

@@ -23,6 +23,7 @@ import {
   useAstroSolution,
 } from '../components/ImageDetail/AstroOverlay.tsx';
 import { UserMetadata } from '../components/ImageDetail/UserMetadata.tsx';
+import { TagList } from '../components/ImageDetail/TagLink.tsx';
 import { ImageControls } from '../components/ImageDetail/ImageControls.tsx';
 import { MobileTray, TrayThumbnails } from '../components/ImageDetail/MobileTray.tsx';
 import { useMediaQuery } from '../hooks/useMediaQuery.ts';
@@ -525,11 +526,16 @@ export function ImageDetailPage({
 
       <ImageControls image={currentData.image} permissions={currentData.permissions} onEditClick={() => setIsEditModalOpen(true)} shareUrl={currentData.share_url} baseUrl={currentData.base_url} />
 
+      {currentData.permissions.can_see_tags && !(isAuthenticated && currentData.permissions.can_read_metadata) && (
+        <TagList tags={currentData.image.user_metadata?.tags || []} galleryUrl={galleryUrl} />
+      )}
+
       {currentData.permissions.can_read_metadata && (
         <UserMetadata
           metadata={currentData.image.user_metadata}
           imagePath={currentData.image.path}
           galleryName={currentData.gallery_name}
+          galleryUrl={galleryUrl}
           isAuthenticated={isAuthenticated}
           currentUser={currentUser}
           permissions={currentData.permissions}

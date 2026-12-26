@@ -41,6 +41,7 @@ export interface RolePermissions {
   can_manage_images: boolean;
   can_set_picks: boolean;
   can_add_tags: boolean;
+  can_see_tags: boolean;
   can_use_zoom: boolean;
   can_use_tile_zoom: boolean;
   can_analyze_images: boolean;

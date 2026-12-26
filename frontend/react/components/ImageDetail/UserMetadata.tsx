@@ -1,11 +1,13 @@
 import { useState, useRef, useEffect } from 'react';
 import { ImageUserMetadata, PickStatus, RolePermissions, ImageArea } from '../../types';
 import { AreaSelector } from './AreaSelector.tsx';
+import { TagLink } from './TagLink.tsx';
 
 interface UserMetadataProps {
   metadata?: ImageUserMetadata;
   imagePath: string;
   galleryName: string;
+  galleryUrl: string;
   isAuthenticated: boolean;
   currentUser?: string;
   permissions: RolePermissions;
@@ -25,6 +27,7 @@ export function UserMetadata({
   metadata, 
   imagePath, 
   galleryName,
+  galleryUrl,
   isAuthenticated,
   currentUser,
   permissions,
@@ -362,19 +365,19 @@ export function UserMetadata({
         <div className="metadata-tags">
           <h4 className="metadata-header">Tags</h4>
           <div className="tags-container">
-            {selectedTags.map(tag => (
+            {selectedTags.map(tag => showTagInput ? (
               <span key={tag} className="tag">
                 {tag}
-                {showTagInput && (
-                  <button
-                    className="tag-remove"
-                    onClick={() => removeTag(tag)}
-                    aria-label={`Remove ${tag} tag`}
-                  >
-                    ×
-                  </button>
-                )}
+                <button
+                  className="tag-remove"
+                  onClick={() => removeTag(tag)}
+                  aria-label={`Remove ${tag} tag`}
+                >
+                  ×
+                </button>
               </span>
+            ) : (
+              <TagLink key={tag} tag={tag} galleryUrl={galleryUrl} />
             ))}
             {permissions.can_add_tags && (
               <>

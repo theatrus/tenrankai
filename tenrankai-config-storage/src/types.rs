@@ -44,6 +44,8 @@ pub struct RolePermissions {
     pub can_set_picks: bool,
     #[serde(default)]
     pub can_add_tags: bool,
+    #[serde(default)]
+    pub can_see_tags: bool,
 
     #[serde(default)]
     pub can_edit_any_comments: bool,

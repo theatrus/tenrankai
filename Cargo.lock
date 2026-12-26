@@ -6180,6 +6180,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "chrono",
+ "futures",
  "lru 0.19.2",
  "serde",
  "tempfile",
