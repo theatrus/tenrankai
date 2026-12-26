@@ -7,6 +7,7 @@ use axum::{
     http::StatusCode,
     response::{Html, IntoResponse},
 };
+use chrono::Datelike;
 use liquid::Parser;
 use liquid_core::{Filter, FilterReflection, ParseFilter, Runtime, Value, ValueView};
 use std::{
@@ -487,16 +488,11 @@ impl TemplateEngine {
             self.static_handler.is_some()
         );
         // Add current year to globals for footer
-        let current_year = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-            / (365 * 24 * 3600)
-            + 1970;
+        let current_year = chrono::Local::now().year();
 
         globals.insert(
             "current_year".into(),
-            liquid::model::Value::scalar(current_year as i64),
+            liquid::model::Value::scalar(current_year),
         );
 
         // Add site identity for header/footer branding. `site_title` falls back

@@ -231,7 +231,8 @@ mod tests {
         assert!(html.contains("<title>Home - Test Site</title>"));
         assert!(html.contains("Test home page"));
         assert!(html.contains("Welcome to the test site"));
-        assert!(html.contains("&copy;"));
+        let year = chrono::Local::now().format("%Y");
+        assert!(html.contains(&format!("&copy; {year} Test Site")));
     }
 
     #[tokio::test]
