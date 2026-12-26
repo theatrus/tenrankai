@@ -56,7 +56,7 @@ config_storage = "config.d"
 # from_address = "noreply@your-domain.com"
 # from_name = "Tenrankai"  # Optional: Name shown in the "From" field
 # reply_to = "support@your-domain.com"  # Optional: Reply-to address
-# provider = "ses"  # Options: "ses" for production, "null" for development/testing
+# provider = "ses"  # Options: "ses" or "smtp" for production, "null" for development/testing
 #
 # # Amazon SES configuration (when provider = "ses")
 # # Optional: AWS region where SES is configured (defaults to AWS SDK default region)
@@ -68,6 +68,17 @@ config_storage = "config.d"
 # # 3. IAM role credentials (for EC2, ECS, Lambda, etc.)
 # # access_key_id = "your-access-key"
 # # secret_access_key = "your-secret-key"
+#
+# # SMTP configuration (when provider = "smtp")
+# host = "mail.your-domain.com"
+# port = 587
+# # true: TLS from the first byte on port 465, STARTTLS on any other port.
+# # The server's certificate must be valid for `host`.
+# # false: no encryption, only for a mail server on a network you trust.
+# use_tls = true
+# # Optional: leave both out if the server needs no login. They need use_tls = true.
+# # username = "your-username"
+# # password = "your-password"
 #
 # # Null provider configuration (when provider = "null")
 # # - Logs email content to console instead of sending

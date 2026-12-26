@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Pluggable email provider abstraction with SES support"
+description = "Pluggable email provider abstraction with SES and SMTP support"
 
 [dependencies]
 # Async
@@ -14,6 +14,9 @@ tokio.workspace = true
 # AWS SES
 aws-config.workspace = true
 aws-sdk-sesv2.workspace = true
+
+# SMTP
+lettre.workspace = true
 
 # Serialization
 serde.workspace = true

@@ -34,11 +34,8 @@ pub async fn create_provider(config: &EmailProviderConfig) -> Result<DynEmailPro
         EmailProviderConfig::Ses(ses_config) => Ok(Arc::new(
             providers::ses::SesProvider::new(ses_config).await?,
         )),
-        EmailProviderConfig::Smtp(_) => {
-            // TODO: Implement SMTP provider
-            Err(EmailError::ProviderNotImplemented(
-                "SMTP provider not yet implemented".to_string(),
-            ))
+        EmailProviderConfig::Smtp(smtp_config) => {
+            Ok(Arc::new(providers::smtp::SmtpProvider::new(smtp_config)?))
         }
         EmailProviderConfig::SendGrid(_) => {
             // TODO: Implement SendGrid provider

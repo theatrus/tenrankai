@@ -44,6 +44,9 @@ aws-sdk-dynamodb = { version = "1", default-features = false, features = ["defau
 aws-sdk-s3 = { version = "1", default-features = false, features = ["sigv4a", "http-1x", "default-https-client", "rt-tokio"] }
 aws-sdk-sesv2 = { version = "1", default-features = false, features = ["sigv4a", "default-https-client", "rt-tokio"] }
 
+# SMTP (rustls with the same crypto provider and system roots as the AWS SDKs)
+lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-native-certs"] }
+
 # Database
 sqlx = { version = "0.9", features = ["runtime-tokio", "any", "sqlite", "postgres", "uuid", "chrono"] }
 
