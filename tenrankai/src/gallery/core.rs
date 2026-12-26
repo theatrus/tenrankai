@@ -46,7 +46,7 @@ impl Gallery {
     ) -> Result<Vec<GalleryItem>, GalleryError> {
         let mut items = Vec::new();
 
-        // Pre-compute set of ready images and per-folder ready counts
+        // Pre-compute set of ready images
         let ready_images: Option<std::collections::HashSet<String>> =
             if self.is_pregeneration_enabled() {
                 let cache = self.image_cache.read_all().await;
@@ -61,30 +61,9 @@ impl Gallery {
                 None
             };
 
-        let ready_folder_counts: Option<std::collections::HashMap<String, usize>> =
-            ready_images.as_ref().map(|ready| {
-                let mut counts: std::collections::HashMap<String, usize> =
-                    std::collections::HashMap::new();
-                for path in ready {
-                    let mut folder = path
-                        .rfind('/')
-                        .map(|i| path[..i].to_string())
-                        .unwrap_or_default();
-                    *counts.entry(folder.clone()).or_default() += 1;
-                    while let Some(slash) = folder.rfind('/') {
-                        folder.truncate(slash);
-                        *counts.entry(folder.clone()).or_default() += 1;
-                    }
-                    if !folder.is_empty() {
-                        *counts.entry(String::new()).or_default() += 1;
-                    }
-                }
-                counts
-            });
-
-        // A folder's preview images are picked from everything below it, so they
-        // can come from folders this user may not view.
-        let mut preview_folders: std::collections::HashMap<String, bool> =
+        // A folder's image count and preview images cover everything below it,
+        // which can include folders this user may not view.
+        let mut viewable_folders: std::collections::HashMap<String, bool> =
             std::collections::HashMap::new();
 
         // Add subdirectories from cache
@@ -105,17 +84,17 @@ impl Gallery {
                     (None, None, None)
                 };
 
-            let item_count = if let Some(ref counts) = ready_folder_counts {
-                counts.get(&subdir_path).copied().unwrap_or(0)
-            } else {
-                subdir_cached
-                    .as_ref()
-                    .map(|sc| sc.recursive_image_count)
-                    .unwrap_or(0)
-            };
+            let item_count = self
+                .count_viewable_images(
+                    &subdir_path,
+                    user,
+                    ready_images.as_ref(),
+                    &mut viewable_folders,
+                )
+                .await;
 
             if let Some(ref sc) = subdir_cached {
-                self.resolve_preview_folders(&sc.preview_items, user, &mut preview_folders)
+                self.resolve_preview_folders(&sc.preview_items, user, &mut viewable_folders)
                     .await;
             }
             let preview_images: Vec<String> = subdir_cached
@@ -128,7 +107,7 @@ impl Gallery {
                                 .as_ref()
                                 .is_none_or(|ready| ready.contains(&p.path))
                         })
-                        .filter(|p| preview_folders.get(parent_folder(&p.path)) == Some(&true))
+                        .filter(|p| viewable_folders.get(parent_folder(&p.path)) == Some(&true))
                         .map(|p| p.thumbnail_url.clone())
                         .collect()
                 })
@@ -968,12 +947,70 @@ impl Gallery {
         folders: &mut std::collections::HashMap<String, bool>,
     ) {
         for item in items {
-            let folder = parent_folder(&item.path);
-            if !folders.contains_key(folder) {
-                let can_view = self.can_view_folder(folder, user).await;
-                folders.insert(folder.to_string(), can_view);
+            self.can_view_folder_once(parent_folder(&item.path), user, folders)
+                .await;
+        }
+    }
+
+    /// `can_view_folder`, with the answers kept in `folders`.
+    async fn can_view_folder_once(
+        &self,
+        folder: &str,
+        user: Option<&str>,
+        folders: &mut std::collections::HashMap<String, bool>,
+    ) -> bool {
+        if let Some(&can_view) = folders.get(folder) {
+            return can_view;
+        }
+        let can_view = self.can_view_folder(folder, user).await;
+        folders.insert(folder.to_string(), can_view);
+        can_view
+    }
+
+    /// Count the images in a folder and below it, without those in folders
+    /// that are hidden or that `user` may not view. With `ready`, only the
+    /// images in it count.
+    async fn count_viewable_images(
+        &self,
+        folder_path: &str,
+        user: Option<&str>,
+        ready: Option<&std::collections::HashSet<String>>,
+        folders: &mut std::collections::HashMap<String, bool>,
+    ) -> usize {
+        let mut counts = Vec::new();
+        {
+            let cache = self.folder_cache.read_all().await;
+            let mut queue = vec![folder_path.to_string()];
+            while let Some(folder) = queue.pop() {
+                let Some(cached) = cache.get(&folder) else {
+                    continue;
+                };
+                let count = cached
+                    .images
+                    .iter()
+                    .filter(|path| {
+                        self.config.video.is_some() || !tenrankai_video::is_video_path(path)
+                    })
+                    .filter(|path| ready.is_none_or(|ready| ready.contains(*path)))
+                    .count();
+                // Hidden folders are not in `subdirectories`.
+                queue.extend(
+                    cached
+                        .subdirectories
+                        .iter()
+                        .map(|name| format!("{folder}/{name}")),
+                );
+                counts.push((folder, count));
             }
         }
+
+        let mut total = 0;
+        for (folder, count) in counts {
+            if count > 0 && self.can_view_folder_once(&folder, user, folders).await {
+                total += count;
+            }
+        }
+        total
     }
 
     /// Get the full cached folder data (metadata, contents, counts, previews)
@@ -1518,6 +1555,7 @@ mod tests {
         let previews = root[0].preview_images.as_ref().unwrap();
         assert_eq!(previews.len(), 1, "{previews:?}");
         assert!(previews[0].contains("a.jpg"), "{previews:?}");
+        assert_eq!(root[0].item_count, Some(1));
         assert!(listed("public", None).await.is_empty());
         let previews = gallery.get_gallery_preview(20).await.unwrap();
         assert_eq!(paths(&previews), ["public/a.jpg"]);
@@ -1526,6 +1564,7 @@ mod tests {
         let root = listed("", Some("alice")).await;
         assert_eq!(paths(&root), ["private", "public"]);
         assert_eq!(root[1].preview_images.as_ref().unwrap().len(), 2);
+        assert_eq!(root[1].item_count, Some(2));
         assert_eq!(
             paths(&listed("public", Some("alice")).await),
             ["public/secret"]
