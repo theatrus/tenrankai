@@ -342,10 +342,10 @@ impl ImageUserMetadata {
         Ok(())
     }
 
-    /// Set AI analysis results
+    /// Set AI analysis results. An empty alt text counts as none.
     pub fn set_ai_analysis(&mut self, keywords: Vec<String>, alt_text: String) {
         self.ai_keywords = keywords;
-        self.ai_alt_text = Some(alt_text);
+        self.ai_alt_text = Some(alt_text).filter(|text| !text.trim().is_empty());
         self.ai_analyzed_at = Some(Utc::now());
     }
 
@@ -458,4 +458,17 @@ pub struct AstroObject {
     /// and minor bodies, which are ranked by recency and motion instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prominence: Option<f32>,
+}
+
+#[cfg(test)]
+mod ai_analysis_tests {
+    use super::*;
+
+    #[test]
+    fn test_empty_alt_text_counts_as_none() {
+        let mut metadata = ImageUserMetadata::default();
+        metadata.set_ai_analysis(vec!["car".to_string()], String::new());
+        assert!(metadata.has_ai_analysis());
+        assert_eq!(metadata.ai_alt_text, None);
+    }
 }

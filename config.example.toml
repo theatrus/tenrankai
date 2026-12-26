@@ -92,6 +92,7 @@ config_storage = "config.d"
 #
 # [openai]
 # api_key = "sk-..."
+# api_url = "https://api.openai.com/v1/responses"  # Or a compatible server of your own
 # model = "gpt-4o"  # Default model for image analysis
 
 # =============================================================================
