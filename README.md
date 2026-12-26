@@ -257,7 +257,7 @@ config_storage = "config.d"  # Path to ConfigStorage directory
 [email]
 from_address = "noreply@yourdomain.com"
 from_name = "My Gallery"
-provider = "ses"  # Options: "ses" for production, "null" for development
+provider = "ses"  # Options: "ses" or "smtp" for production, "null" for development
 region = "us-east-1"
 ```
 
@@ -1063,7 +1063,7 @@ Tenrankai supports modern WebAuthn/Passkey authentication for passwordless login
 5. After successful email login, user is offered passkey enrollment
 
 **Email Configuration**: Configure an email provider in your `config.toml`:
-- **Production**: Use `provider = "ses"` with Amazon SES for reliable email delivery
+- **Production**: Use `provider = "ses"` with Amazon SES for reliable email delivery, or `provider = "smtp"` with any mail server (`host`, `port`, `use_tls`, and optionally `username` and `password`)
 - **Development/Testing**: Use `provider = "null"` to log emails to console instead of sending them
 - **No Configuration**: Without email configuration, login URLs will be logged to the server console
 
@@ -1324,7 +1324,7 @@ Visit http://localhost:5173/ during development. Before committing, run
 
 ### Planned Features
 
-- Additional email providers (SendGrid, SMTP, etc.)
+- Additional email providers (SendGrid, Mailgun, etc.)
 - Full-text search across galleries and posts
 - Tag-based filtering and organization
 
