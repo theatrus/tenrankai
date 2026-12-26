@@ -3167,6 +3167,13 @@ pub async fn delete_gallery_images(
         tracing::error!("Failed to refresh folder cache: {}", e);
         errors.push(format!("Failed to refresh cache: {}", e));
     }
+    let folders: std::collections::HashSet<&str> = resolved_paths
+        .iter()
+        .map(|path| path.rsplit_once('/').map_or("", |(folder, _)| folder))
+        .collect();
+    for folder in folders {
+        gallery_obj.remove_folder_preview(folder).await;
+    }
 
     Ok(Json(DeleteImagesResponse {
         success: errors.is_empty(),
@@ -3481,6 +3488,7 @@ pub async fn hide_gallery_images(
         .refresh_folder_cache()
         .await
         .map_err(|e| AdminError::Internal(format!("Failed to refresh folder cache: {}", e)))?;
+    gallery_obj.remove_folder_preview(&folder_path).await;
 
     Ok(Json(HideImagesResponse {
         success: true,
@@ -4253,6 +4261,8 @@ pub async fn move_gallery_images(
         .refresh_folder_cache()
         .await
         .map_err(|e| AdminError::Internal(format!("Failed to refresh cache: {}", e)))?;
+    gallery_obj.remove_folder_preview(&source_folder).await;
+    gallery_obj.remove_folder_preview(&target_folder).await;
 
     Ok(Json(MoveImagesResponse {
         success: errors.is_empty(),
@@ -4441,6 +4451,7 @@ pub async fn copy_gallery_images(
         .refresh_folder_cache()
         .await
         .map_err(|e| AdminError::Internal(format!("Failed to refresh cache: {}", e)))?;
+    gallery_obj.remove_folder_preview(&target_folder).await;
 
     Ok(Json(CopyImagesResponse {
         success: errors.is_empty(),
