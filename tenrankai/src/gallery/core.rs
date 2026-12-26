@@ -4,6 +4,11 @@ use std::path::Path as StdPath;
 use std::time::SystemTime;
 use tracing::debug;
 
+/// The folder that holds `path`, or "" for the gallery root.
+fn parent_folder(path: &str) -> &str {
+    path.rfind('/').map_or("", |slash| &path[..slash])
+}
+
 impl Gallery {
     pub async fn scan_directory(
         &self,
@@ -77,6 +82,11 @@ impl Gallery {
                 counts
             });
 
+        // A folder's preview images are picked from everything below it, so they
+        // can come from folders this user may not view.
+        let mut preview_folders: std::collections::HashMap<String, bool> =
+            std::collections::HashMap::new();
+
         // Add subdirectories from cache
         for subdir_name in &cached.subdirectories {
             let subdir_path = if relative_path.is_empty() {
@@ -104,6 +114,10 @@ impl Gallery {
                     .unwrap_or(0)
             };
 
+            if let Some(ref sc) = subdir_cached {
+                self.resolve_preview_folders(&sc.preview_items, user, &mut preview_folders)
+                    .await;
+            }
             let preview_images: Vec<String> = subdir_cached
                 .as_ref()
                 .map(|sc| {
@@ -114,6 +128,7 @@ impl Gallery {
                                 .as_ref()
                                 .is_none_or(|ready| ready.contains(&p.path))
                         })
+                        .filter(|p| preview_folders.get(parent_folder(&p.path)) == Some(&true))
                         .map(|p| p.thumbnail_url.clone())
                         .collect()
                 })
@@ -457,8 +472,17 @@ impl Gallery {
         let items = self.scan_directory_with_user(path, user).await?;
 
         // Separate directories and images
-        let (directories, images): (Vec<_>, Vec<_>) =
+        let (all_directories, images): (Vec<_>, Vec<_>) =
             items.into_iter().partition(|item| item.is_directory);
+
+        // Leave out folders this user may not view, so that a private folder
+        // doesn't give away its name, description or size.
+        let mut directories = Vec::with_capacity(all_directories.len());
+        for directory in all_directories {
+            if self.can_view_folder(&directory.path, user).await {
+                directories.push(directory);
+            }
+        }
 
         debug!(
             "list_directory: {} directories, {} images for path '{}'",
@@ -899,11 +923,57 @@ impl Gallery {
             );
             return Ok(crate::permissions::RolePermissions::default());
         };
-        crate::permissions::PermissionResolver::new(
-            &self.config.permissions,
-            cached.metadata.as_ref().map(|m| &m.config.permissions),
-        )
-        .resolve_user_permissions(user)
+        let resolve = |config: Option<&crate::permissions::PermissionConfig>| {
+            crate::permissions::PermissionResolver::new(&self.config.permissions, config)
+                .resolve_user_permissions(user)
+        };
+        let config = cached.metadata.as_ref().map(|m| &m.config.permissions);
+
+        // A folder that says nothing about this user is closed to them if the
+        // nearest parent that does is. Parents only take access away: what
+        // they grant beyond the gallery's permissions stays with them.
+        if !config.is_some_and(|config| config.applies_to(user)) {
+            let mut parent = folder.as_str();
+            while !parent.is_empty() {
+                parent = parent_folder(parent);
+                let parent_config = cache
+                    .get(parent)
+                    .and_then(|cached| cached.metadata.as_ref())
+                    .map(|m| &m.config.permissions)
+                    .filter(|config| config.applies_to(user));
+                if parent_config.is_some() {
+                    if !resolve(parent_config)?.can_view {
+                        return Ok(crate::permissions::RolePermissions::default());
+                    }
+                    break;
+                }
+            }
+        }
+
+        resolve(config)
+    }
+
+    async fn can_view_folder(&self, folder_path: &str, user: Option<&str>) -> bool {
+        self.resolve_folder_permissions(folder_path, user)
+            .await
+            .is_ok_and(|permissions| permissions.can_view)
+    }
+
+    /// Record in `folders` whether `user` may view each folder that `items`
+    /// come from.
+    async fn resolve_preview_folders(
+        &self,
+        items: &[super::CachedPreviewItem],
+        user: Option<&str>,
+        folders: &mut std::collections::HashMap<String, bool>,
+    ) {
+        for item in items {
+            let folder = parent_folder(&item.path);
+            if !folders.contains_key(folder) {
+                let can_view = self.can_view_folder(folder, user).await;
+                folders.insert(folder.to_string(), can_view);
+            }
+        }
     }
 
     /// Get the full cached folder data (metadata, contents, counts, previews)
@@ -1065,8 +1135,14 @@ impl Gallery {
         if let Ok(perms) = resolver.resolve_user_permissions(user)
             && perms.can_view
         {
+            // The root's preview items come from the whole gallery, so check the
+            // folder of each one as well.
+            let mut preview_folders = std::collections::HashMap::new();
+            self.resolve_preview_folders(&cached.preview_items, user, &mut preview_folders)
+                .await;
+
             // Filter out non-ready images when pregeneration is enabled
-            let preview_items: Vec<_> = if self.is_pregeneration_enabled() {
+            let mut preview_items: Vec<_> = if self.is_pregeneration_enabled() {
                 let cache = self.image_cache.read_all().await;
                 cached
                     .preview_items
@@ -1076,6 +1152,7 @@ impl Gallery {
             } else {
                 cached.preview_items.iter().collect()
             };
+            preview_items.retain(|p| preview_folders.get(parent_folder(&p.path)) == Some(&true));
 
             // Convert cached preview items to GalleryItem (minimal conversion)
             let mut items: Vec<GalleryItem> = preview_items
@@ -1286,6 +1363,181 @@ mod tests {
         assert!(!can_view("private").await);
         assert!(!can_view("private/__versions").await);
         assert!(!can_view("missing").await);
+    }
+
+    #[tokio::test]
+    async fn test_parent_folder_restrictions_apply_to_children() {
+        let temp_dir = TempDir::new().unwrap();
+        let mut config = crate::GallerySystemConfig {
+            name: "test".to_string(),
+            source_directory: temp_dir.path().to_string_lossy().to_string(),
+            ..Default::default()
+        };
+        config.permissions = toml_edit::de::from_str(
+            r#"
+            public_role = "none"
+            default_authenticated_role = "nobody"
+            [roles.nobody]
+            name = "nobody"
+            [roles.nobody.permissions]
+            [[user_roles]]
+            username = "owner"
+            roles = ["viewer"]
+            "#,
+        )
+        .unwrap();
+        let mut open_config = config.clone();
+        open_config.permissions = toml_edit::de::from_str(
+            r#"
+            public_role = "viewer"
+            default_authenticated_role = "viewer"
+            [[user_roles]]
+            username = "owner"
+            roles = ["viewer"]
+            "#,
+        )
+        .unwrap();
+
+        let closed = "public_role = \"none\"\ndefault_authenticated_role = \"none\"\n";
+        let alice = "[[permissions.user_roles]]\nusername = \"alice\"\nroles = [\"viewer\"]\n";
+        for (folder, permissions) in [
+            ("private", format!("{closed}{alice}")),
+            ("private/sub/deep", String::new()),
+            ("private/open", "public_role = \"viewer\"\n".to_string()),
+            ("private/open/sub", String::new()),
+            ("public", "public_role = \"viewer\"\n".to_string()),
+            ("public/sub", String::new()),
+        ] {
+            let dir = temp_dir.path().join(folder);
+            fs::create_dir_all(&dir).await.unwrap();
+            fs::write(dir.join("a.jpg"), b"x").await.unwrap();
+            if !permissions.is_empty() {
+                fs::write(
+                    dir.join("_folder.md"),
+                    format!("+++\n[permissions]\n{permissions}+++\n"),
+                )
+                .await
+                .unwrap();
+            }
+        }
+
+        let source_storage = create_test_storage_from_path(temp_dir.path());
+        let cache_storage = create_test_storage(&config.cache_directory);
+        for (config, public_sub_is_open) in [(open_config, true), (config, false)] {
+            let gallery = Gallery::new(config, source_storage.clone(), cache_storage.clone());
+            gallery.refresh_folder_cache().await.unwrap();
+            for (path, user, expected) in [
+                ("private", None, false),
+                ("private/sub", None, false),
+                ("private/sub/deep", None, false),
+                ("private/sub/deep", Some("bob"), false),
+                ("private/sub/deep", Some("owner"), true),
+                // A folder's own setting wins, and holds for its children.
+                ("private/open", None, true),
+                ("private/open/sub", None, public_sub_is_open),
+                // An open folder doesn't open its children in a closed gallery.
+                ("public", None, true),
+                ("public/sub", None, public_sub_is_open),
+                ("private", Some("alice"), true),
+                ("private/sub", Some("alice"), public_sub_is_open),
+            ] {
+                let permissions = gallery
+                    .resolve_folder_permissions(path, user)
+                    .await
+                    .unwrap();
+                assert_eq!(permissions.can_view, expected, "{path} for {user:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_private_folders_stay_out_of_listings_and_previews() {
+        let temp_dir = TempDir::new().unwrap();
+        let mut config = crate::GallerySystemConfig {
+            name: "test".to_string(),
+            source_directory: temp_dir.path().to_string_lossy().to_string(),
+            ..Default::default()
+        };
+        config.permissions = toml_edit::de::from_str(
+            r#"
+            public_role = "viewer"
+            [roles.viewer]
+            name = "viewer"
+            [roles.viewer.permissions]
+            can_view = true
+            [roles.owner]
+            name = "owner"
+            [roles.owner.permissions]
+            owner_access = true
+            can_view = true
+            [[user_roles]]
+            username = "alice"
+            roles = ["owner"]
+            "#,
+        )
+        .unwrap();
+        let source_storage = create_test_storage_from_path(temp_dir.path());
+        let cache_storage = create_test_storage(&config.cache_directory);
+        let gallery = Gallery::new(config, source_storage, cache_storage);
+
+        for image in ["public/a.jpg", "public/secret/b.jpg", "private/c.jpg"] {
+            let path = temp_dir.path().join(image);
+            fs::create_dir_all(path.parent().unwrap()).await.unwrap();
+            fs::write(path, b"x").await.unwrap();
+        }
+        for folder in ["public/secret", "private"] {
+            fs::write(
+                temp_dir.path().join(folder).join("_folder.md"),
+                "+++\n[permissions]\npublic_role = \"none\"\n+++\n",
+            )
+            .await
+            .unwrap();
+        }
+        gallery.refresh_folder_cache().await.unwrap();
+
+        let listed = |path: &'static str, user: Option<&'static str>| {
+            let gallery = &gallery;
+            async move {
+                let (directories, _) = gallery.list_directory_with_user(path, user).await.unwrap();
+                directories
+            }
+        };
+        let paths = |items: &[GalleryItem]| {
+            let mut paths: Vec<_> = items
+                .iter()
+                .map(|item| item.file_path.clone().unwrap_or_else(|| item.path.clone()))
+                .collect();
+            paths.sort();
+            paths
+        };
+
+        // A visitor sees the public folder only, without the photo below it
+        // in a private one.
+        let root = listed("", None).await;
+        assert_eq!(paths(&root), ["public"]);
+        let previews = root[0].preview_images.as_ref().unwrap();
+        assert_eq!(previews.len(), 1, "{previews:?}");
+        assert!(previews[0].contains("a.jpg"), "{previews:?}");
+        assert!(listed("public", None).await.is_empty());
+        let previews = gallery.get_gallery_preview(20).await.unwrap();
+        assert_eq!(paths(&previews), ["public/a.jpg"]);
+
+        // The owner sees everything.
+        let root = listed("", Some("alice")).await;
+        assert_eq!(paths(&root), ["private", "public"]);
+        assert_eq!(root[1].preview_images.as_ref().unwrap().len(), 2);
+        assert_eq!(
+            paths(&listed("public", Some("alice")).await),
+            ["public/secret"]
+        );
+        let previews = gallery
+            .get_gallery_preview_for_user(20, Some("alice"))
+            .await
+            .unwrap();
+        assert_eq!(
+            paths(&previews),
+            ["private/c.jpg", "public/a.jpg", "public/secret/b.jpg"]
+        );
     }
 }
 

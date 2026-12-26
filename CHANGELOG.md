@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Apply a folder's access restrictions to its subfolders, as documented. A subfolder of a private folder was public unless it had `[permissions]` of its own.
+- Keep folders that a user may not view out of gallery listings, folder previews, and the gallery preview, which gave away their names and file names.
+
 ## [0.2.1] - 2026-12-08
 
 - Refresh Cargo dependencies within the existing version ranges, including OpenSSL and reqwest.
