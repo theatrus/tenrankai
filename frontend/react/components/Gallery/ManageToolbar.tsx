@@ -3,9 +3,11 @@ import { galleryManageApi, FolderInfo } from '../../api/gallery-manage';
 import { SortOrderControl } from './SortOrderControl';
 import type { SortOrder, SortDirection } from '../../types';
 
-function formatFolderHierarchy(folders: FolderInfo[], excludePath?: string): { path: string; label: string; imageCount: number }[] {
-  const filtered = folders.filter((f) => f.path !== excludePath);
-  const sorted = [...filtered].sort((a, b) => a.path.localeCompare(b.path));
+// How the API names the root folder, whose path is empty
+const ROOT_FOLDER = '_root';
+
+function formatFolderHierarchy(folders: FolderInfo[]): { path: string; label: string; imageCount: number }[] {
+  const sorted = [...folders].sort((a, b) => a.path.localeCompare(b.path));
 
   return sorted.map((folder) => {
     if (!folder.path) {
@@ -68,8 +70,8 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
   const paths = Array.from(selectedImages);
 
   const hierarchicalFolders = useMemo(
-    () => formatFolderHierarchy(folders, galleryPath),
-    [folders, galleryPath]
+    () => formatFolderHierarchy(folders),
+    [folders]
   );
 
   useEffect(() => {
@@ -121,7 +123,7 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
   };
 
   const handleMove = async () => {
-    if (!selectedFolder && selectedFolder !== '') return;
+    if (!selectedFolder) return;
     setIsMoving(true);
     try {
       const result = await galleryManageApi.moveImages(galleryName, galleryPath, paths, selectedFolder);
@@ -141,7 +143,7 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
   };
 
   const handleCopy = async () => {
-    if (!selectedFolder && selectedFolder !== '') return;
+    if (!selectedFolder) return;
     setIsCopying(true);
     try {
       const result = await galleryManageApi.copyImages(galleryName, galleryPath, paths, selectedFolder);
@@ -250,8 +252,9 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
                   >
                     <option value="">Choose a folder...</option>
                     {hierarchicalFolders.map((f) => (
-                      <option key={f.path} value={f.path}>
-                        {f.label} ({f.imageCount} images)
+                      // The current folder is no destination, but the folders below it need their parent
+                      <option key={f.path} value={f.path || ROOT_FOLDER} disabled={f.path === galleryPath}>
+                        {f.label} ({f.path === galleryPath ? 'current folder' : `${f.imageCount} images`})
                       </option>
                     ))}
                   </select>
@@ -259,7 +262,7 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
                 <div className="modal-actions">
                   <button
                     className="btn btn-primary"
-                    disabled={(selectedFolder === '' && selectedFolder !== galleryPath) || isMoving || isCopying}
+                    disabled={!selectedFolder || isMoving || isCopying}
                     onClick={showFolderPicker === 'move' ? handleMove : handleCopy}
                   >
                     {isMoving || isCopying ? 'Processing...' : showFolderPicker === 'move' ? 'Move Here' : 'Copy Here'}
