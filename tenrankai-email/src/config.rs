@@ -1,6 +1,21 @@
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+/// A display name for a From header, in quotes if it has characters that
+/// mean something else in an address. A name already in quotes stays as is.
+fn quote_name(name: &str) -> String {
+    let quoted = name.len() > 1 && name.starts_with('"') && name.ends_with('"');
+    if quoted
+        || !name.contains([
+            '(', ')', '<', '>', '[', ']', ':', ';', '@', '\\', ',', '.', '"',
+        ])
+    {
+        return name.to_string();
+    }
+    let escaped = name.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
 /// Per-site email sender settings (from address, name, reply-to)
 /// The actual email provider is shared globally across all sites.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -14,7 +29,7 @@ pub struct SiteEmailConfig {
 impl SiteEmailConfig {
     pub fn format_from(&self) -> String {
         match &self.from_name {
-            Some(name) => format!("{} <{}>", name, self.from_address),
+            Some(name) => format!("{} <{}>", quote_name(name), self.from_address),
             None => self.from_address.clone(),
         }
     }
@@ -301,7 +316,7 @@ impl EmailProviderConfig {
 impl EmailConfig {
     pub fn format_from(&self) -> String {
         match &self.from_name {
-            Some(name) => format!("{} <{}>", name, self.from_address),
+            Some(name) => format!("{} <{}>", quote_name(name), self.from_address),
             None => self.from_address.clone(),
         }
     }
@@ -531,6 +546,24 @@ mod tests {
             provider: EmailProviderConfig::Null,
         };
         assert_eq!(config_no_name.format_from(), "noreply@example.com");
+
+        // Punctuation in the name
+        for (name, expected) in [
+            ("Foo, Inc.", r#""Foo, Inc." <noreply@example.com>"#),
+            ("Photos (test)", r#""Photos (test)" <noreply@example.com>"#),
+            (
+                r#"The "Best" Photos"#,
+                r#""The \"Best\" Photos" <noreply@example.com>"#,
+            ),
+            (r#""Foo, Inc.""#, r#""Foo, Inc." <noreply@example.com>"#),
+        ] {
+            let config = SiteEmailConfig {
+                from_address: "noreply@example.com".to_string(),
+                from_name: Some(name.to_string()),
+                reply_to: None,
+            };
+            assert_eq!(config.format_from(), expected);
+        }
 
         // Test provider type delegation
         assert_eq!(config.provider_type(), EmailProviderType::Null);
