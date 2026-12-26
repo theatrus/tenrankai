@@ -392,6 +392,7 @@ pub async fn patch_upload(
         if let Err(e) = gallery.refresh_single_folder_cache(folder_path).await {
             warn!(path = %folder_path, error = %e, "Failed to refresh folder cache after upload");
         }
+        gallery.remove_folder_preview(folder_path).await;
 
         // Queue cache generation in background (thumbnails, etc.)
         if let Some(queue) = app_state.cache_queue() {

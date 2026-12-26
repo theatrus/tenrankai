@@ -954,6 +954,92 @@ async fn test_admin_hide_images_api_accepts_json() {
     );
 }
 
+/// The preview image of a folder is cached for everyone, so it has to follow
+/// the folder: whoever looks first, and whatever happens to its images.
+#[tokio::test]
+async fn test_folder_preview_follows_its_images() {
+    const RED: usize = 0;
+    const GREEN: usize = 1;
+    const BLUE: usize = 2;
+
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    let site_dir = temp_dir.path().join("config.d/sites/test");
+    std::fs::create_dir_all(&site_dir).unwrap();
+    std::fs::write(site_dir.join("site.toml"), "").unwrap();
+    config.config_storage = Some(temp_dir.path().join("config.d").display().to_string());
+
+    let photos_dir = temp_dir.path().join("photos");
+    let folder = photos_dir.join("trip");
+    create_folder_with_hidden_images(&folder, &["blue.jpg"]);
+    std::fs::create_dir_all(photos_dir.join("other")).unwrap();
+    for (name, channel) in [("red", RED), ("green", GREEN), ("blue", BLUE)] {
+        let mut color = [0; 3];
+        color[channel] = 255;
+        image::RgbImage::from_pixel(100, 100, image::Rgb(color))
+            .save(folder.join(format!("{name}.jpg")))
+            .unwrap();
+    }
+
+    let server = TestServer::new(create_app(config, None).await);
+    let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
+    let cookie = HeaderValue::from_str(&cookie).unwrap();
+    // The colors that are in a preview
+    let colors = |bytes: &[u8]| {
+        let preview = image::load_from_memory(bytes).unwrap().to_rgb8();
+        [RED, GREEN, BLUE].map(|channel| {
+            preview
+                .pixels()
+                .any(|p| p[channel] > 200 && p.0.iter().filter(|&&value| value < 60).count() == 2)
+        })
+    };
+    let trip = "/api/gallery/main/composite/trip";
+    let images = "/_admin/api/galleries/main/folders/trip/images";
+
+    // Made for an admin, who sees hidden images, and then shown to visitors
+    let made = server
+        .get(trip)
+        .add_header(header::COOKIE, cookie.clone())
+        .await;
+    assert_eq!(colors(made.as_bytes()), [true, true, false]);
+    assert_eq!(server.get(trip).await.as_bytes(), made.as_bytes());
+
+    server
+        .post(&format!("{images}/hide"))
+        .add_header(header::COOKIE, cookie.clone())
+        .json(&serde_json::json!({"paths": ["trip/blue.jpg"], "hide": false}))
+        .await
+        .assert_status_ok();
+    assert_eq!(
+        colors(server.get(trip).await.as_bytes()),
+        [true, true, true]
+    );
+
+    server
+        .delete("/_admin/api/galleries/main/images")
+        .add_header(header::COOKIE, cookie.clone())
+        .json(&serde_json::json!({"paths": ["trip/red.jpg"]}))
+        .await
+        .assert_status_ok();
+    assert_eq!(
+        colors(server.get(trip).await.as_bytes()),
+        [false, true, true]
+    );
+
+    server
+        .post(&format!("{images}/move"))
+        .add_header(header::COOKIE, cookie.clone())
+        .json(&serde_json::json!({"paths": ["trip/green.jpg"], "target_folder": "other"}))
+        .await
+        .assert_status_ok();
+    assert_eq!(
+        colors(server.get(trip).await.as_bytes()),
+        [false, false, true]
+    );
+    let other = server.get("/api/gallery/main/composite/other").await;
+    assert_eq!(colors(other.as_bytes()), [false, true, false]);
+}
+
 #[tokio::test]
 async fn test_admin_hide_images_requires_auth() {
     let temp_dir = TempDir::new().unwrap();

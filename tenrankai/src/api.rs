@@ -249,14 +249,12 @@ pub async fn gallery_composite_preview_handler_for_named(
     }
 
     // Not in cache, need to generate it
-    // List directory to get images
-    let (_, images) = gallery
-        .list_directory_with_user(&gallery_path, auth.username())
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to list directory: {}", e);
-            StatusCode::NOT_FOUND
-        })?;
+    // Everyone gets the same preview from the cache, so list the images as a
+    // visitor: hidden ones must not end up in it.
+    let (_, images) = gallery.list_directory(&gallery_path).await.map_err(|e| {
+        tracing::error!("Failed to list directory: {}", e);
+        StatusCode::NOT_FOUND
+    })?;
 
     // Take up to 4 images for a 2x2 grid
     let scratch = tempfile::tempdir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

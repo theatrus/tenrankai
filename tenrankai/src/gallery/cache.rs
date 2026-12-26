@@ -9,6 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tracing::{debug, error, info, warn};
 
+/// Cache files of one image to check and delete at a time
+const PARALLEL_CACHE_DELETIONS: usize = 32;
+
 /// Generate a tile cache filename that includes readable tile coordinates
 pub fn generate_tile_cache_filename(
     path: &str,
@@ -1169,18 +1172,38 @@ impl Gallery {
             .collect();
         filenames.extend(self.tile_cache_filenames(image_path).await);
 
-        let mut deleted_count = 0;
-        for filename in filenames {
-            if self.cache_storage.exists(&filename).await.unwrap_or(false) {
-                match self.cache_storage.delete(&filename).await {
-                    Ok(_) => deleted_count += 1,
-                    Err(e) => warn!("Failed to delete cache file {}: {}", filename, e),
-                }
-            }
-        }
+        // In parallel: tiles alone can be hundreds of names, and each check is
+        // a request when the cache is on S3.
+        let deleted_count = stream::iter(filenames)
+            .map(|filename| self.remove_cache_file(filename))
+            .buffer_unordered(PARALLEL_CACHE_DELETIONS)
+            .filter(|deleted| std::future::ready(*deleted))
+            .count()
+            .await;
 
         if deleted_count > 0 {
             debug!("Deleted {} cache files for {}", deleted_count, image_path);
+        }
+    }
+
+    /// Delete the cached preview of a folder. It is served without a look at
+    /// the folder, so call this when the folder's images change, after its
+    /// listing is refreshed.
+    pub async fn remove_folder_preview(&self, folder_path: &str) {
+        self.remove_cache_file(self.generate_composite_cache_filename(folder_path))
+            .await;
+    }
+
+    async fn remove_cache_file(&self, filename: String) -> bool {
+        if !self.cache_storage.exists(&filename).await.unwrap_or(false) {
+            return false;
+        }
+        match self.cache_storage.delete(&filename).await {
+            Ok(_) => true,
+            Err(e) => {
+                warn!("Failed to delete cache file {}: {}", filename, e);
+                false
+            }
         }
     }
 
