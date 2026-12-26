@@ -138,8 +138,12 @@ test.describe('short video gallery', () => {
     } finally {
       expect((await context.request.put(settingsUrl, { data: original })).ok()).toBe(true);
     }
-    await page.goto('/v/detail/clips/scene.mov');
-    await expect(page.locator('meta[property="og:video"]')).toHaveCount(1);
+    // Saving replaces the gallery, which then finds its prepared videos again in
+    // the background. The page has no embed until then, so load it until it does.
+    await expect(async () => {
+      await page.goto('/v/detail/clips/scene.mov');
+      await expect(page.locator('meta[property="og:video"]')).toHaveCount(1, { timeout: 500 });
+    }).toPass({ timeout: 30_000 });
   });
 
   test('toggles playback with Space without scrolling or overriding focused controls', async ({ page, context }) => {
