@@ -446,7 +446,7 @@ impl UserStorage for DynamoUserStorage {
 
         let credential_id_b64 = base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
-            passkey.credential.cred_id().as_ref(),
+            passkey.credential.cred_id().as_slice(),
         );
 
         let mut item_builder = self
