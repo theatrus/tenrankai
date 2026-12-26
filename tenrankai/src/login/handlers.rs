@@ -146,7 +146,7 @@ pub async fn login_request(
                 let mut email_message = crate::email::EmailMessage::new(
                     &user.email,
                     email_config.format_from(),
-                    format!("Login to {}", app_state.app_name()),
+                    format!("Login to {}", app_state.display_name()),
                 );
 
                 if let Some(reply_to) = &email_config.reply_to {
@@ -156,14 +156,14 @@ pub async fn login_request(
                 email_message = email_message.with_both(
                     format!(
                         "Click this link to login to {}:\n\n{}\n\nThis link will expire in 10 minutes.\n\nIf you did not request this login, please ignore this email.",
-                        app_state.app_name(), login_url
+                        app_state.display_name(), login_url
                     ),
                     format!(
                         r#"<p>Click this link to login to {}:</p>
 <p><a href="{}">{}</a></p>
 <p>This link will expire in 10 minutes.</p>
 <p>If you did not request this login, please ignore this email.</p>"#,
-                        app_state.app_name(), login_url, login_url
+                        app_state.display_name(), login_url, login_url
                     ),
                 );
 
@@ -419,6 +419,101 @@ pub async fn profile_page(
         Err(e) => {
             error!("Failed to render profile page: {}", e);
             Err(ApiResponse::TemplateRenderError.status_code())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        AppState, StaticConfig, TemplateConfig,
+        email::{EmailBody, EmailError, EmailMessage, EmailProvider, SiteEmailConfig},
+        site::{SiteBuilder, SiteConfig},
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Outbox(Mutex<Vec<EmailMessage>>);
+
+    #[async_trait::async_trait]
+    impl EmailProvider for Outbox {
+        async fn send_email(&self, message: EmailMessage) -> Result<(), EmailError> {
+            self.0.lock().unwrap().push(message);
+            Ok(())
+        }
+
+        fn name(&self) -> &str {
+            "Outbox"
+        }
+    }
+
+    /// The login email of a site called "default"
+    async fn login_email(site_title: Option<&str>) -> EmailMessage {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let users = temp_dir.path().join("users.toml");
+        std::fs::write(&users, "[users.ann]\nemail = \"ann@example.com\"\n").unwrap();
+        let site = SiteBuilder::new(SiteConfig {
+            name: "default".to_string(),
+            base_url: Some("https://example.com".to_string()),
+            cookie_secret: "secret".to_string(),
+            templates: TemplateConfig {
+                directories: Vec::new(),
+            },
+            static_files: StaticConfig {
+                directories: Vec::new(),
+                use_redirects: false,
+            },
+            galleries: None,
+            posts: None,
+            user_database: Some(users.to_string_lossy().to_string()),
+            email: Some(SiteEmailConfig {
+                from_address: "noreply@example.com".to_string(),
+                from_name: None,
+                reply_to: None,
+            }),
+            config_storage: None,
+            site_admins: Vec::new(),
+            hosted_mode: false,
+            site_title: site_title.map(str::to_string),
+            copyright_holder: None,
+        })
+        .build()
+        .await
+        .unwrap();
+        let outbox = Arc::new(Outbox::default());
+        let app_state = AppState {
+            site: Arc::new(site),
+            site_manager: None,
+            email_provider: Some(outbox.clone()),
+            openai_client: None,
+            cache_queue: None,
+            astro: None,
+        };
+
+        let _ = login_request(
+            ResolvedState(app_state),
+            ConnectInfo("127.0.0.1:1234".parse().unwrap()),
+            Json(LoginRequest {
+                username: "ann".to_string(),
+            }),
+        )
+        .await
+        .unwrap();
+        outbox.0.lock().unwrap().pop().unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_login_email_names_the_site() {
+        for (title, name) in [(Some("Ann's photos"), "Ann's photos"), (None, "default")] {
+            let email = login_email(title).await;
+            assert_eq!(email.subject, format!("Login to {name}"));
+            let EmailBody::Both { text, html } = email.body else {
+                panic!("expected text and HTML");
+            };
+            let start = format!("Click this link to login to {name}:");
+            assert!(text.starts_with(&start), "{text}");
+            assert!(html.starts_with(&format!("<p>{start}</p>")), "{html}");
         }
     }
 }

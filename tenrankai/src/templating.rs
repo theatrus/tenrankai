@@ -319,6 +319,11 @@ impl TemplateEngine {
         self.site_title = site_title;
     }
 
+    /// The display title from the site's settings, if it has one
+    pub fn configured_site_title(&self) -> Option<&str> {
+        self.site_title.as_deref()
+    }
+
     /// The display title, with the same "Tenrankai" fallback templates see
     pub fn site_title(&self) -> String {
         self.site_title

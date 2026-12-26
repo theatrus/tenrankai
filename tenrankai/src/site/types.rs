@@ -128,6 +128,15 @@ impl Site {
         &self.name
     }
 
+    /// What to call this site in messages to people: its title, or its name
+    /// if it has none
+    pub fn display_name(&self) -> &str {
+        self.resources
+            .template_engine
+            .configured_site_title()
+            .unwrap_or(&self.name)
+    }
+
     /// Get the base URL for this site
     pub fn base_url(&self) -> Option<&str> {
         self.resources.base_url.as_deref()
