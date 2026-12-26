@@ -196,6 +196,10 @@ impl AppState {
     pub fn app_name(&self) -> &str {
         self.site.app_name()
     }
+
+    pub fn display_name(&self) -> &str {
+        self.site.display_name()
+    }
 }
 
 // FromRef is automatically implemented for AppState since it implements Clone

@@ -274,7 +274,7 @@ pub async fn create_user(
             let mut email_message = crate::email::EmailMessage::new(
                 &request.email,
                 email_config.format_from(),
-                format!("You've been invited to {}", app_state.app_name()),
+                format!("You've been invited to {}", app_state.display_name()),
             );
 
             if let Some(reply_to) = &email_config.reply_to {
@@ -284,14 +284,14 @@ pub async fn create_user(
             email_message = email_message.with_both(
                 format!(
                     "You've been invited to {}.\n\nClick this link to login:\n\n{}\n\nThis link will expire in 72 hours.",
-                    app_state.app_name(), login_url
+                    app_state.display_name(), login_url
                 ),
                 format!(
                     r#"<p>You've been invited to {}.</p>
 <p>Click this link to login:</p>
 <p><a href="{}">{}</a></p>
 <p>This link will expire in 72 hours.</p>"#,
-                    app_state.app_name(), login_url, login_url
+                    app_state.display_name(), login_url, login_url
                 ),
             );
 
@@ -403,7 +403,7 @@ pub async fn send_invite(
     let mut email_message = crate::email::EmailMessage::new(
         &user.email,
         email_config.format_from(),
-        format!("Login invitation for {}", app_state.app_name()),
+        format!("Login invitation for {}", app_state.display_name()),
     );
 
     if let Some(reply_to) = &email_config.reply_to {
@@ -413,14 +413,14 @@ pub async fn send_invite(
     email_message = email_message.with_both(
         format!(
             "Click this link to login to {}:\n\n{}\n\nThis link will expire in 72 hours.",
-            app_state.app_name(),
+            app_state.display_name(),
             login_url
         ),
         format!(
             r#"<p>Click this link to login to {}:</p>
 <p><a href="{}">{}</a></p>
 <p>This link will expire in 72 hours.</p>"#,
-            app_state.app_name(),
+            app_state.display_name(),
             login_url,
             login_url
         ),
@@ -3036,14 +3036,14 @@ pub async fn share_folder(
         email_message = email_message.with_both(
             format!(
                 "{} has shared the folder '{}' with you on {}.\n\nClick this link to view it:\n\n{}\n\nThis link will expire in 72 hours.",
-                admin.0.username, folder_display, app_state.app_name(), login_url
+                admin.0.username, folder_display, app_state.display_name(), login_url
             ),
             format!(
                 r#"<p><strong>{}</strong> has shared the folder <strong>{}</strong> with you on {}.</p>
 <p>Click this link to view it:</p>
 <p><a href="{}">{}</a></p>
 <p>This link will expire in 72 hours.</p>"#,
-                admin.0.username, folder_display, app_state.app_name(), login_url, login_url
+                admin.0.username, folder_display, app_state.display_name(), login_url, login_url
             ),
         );
 
