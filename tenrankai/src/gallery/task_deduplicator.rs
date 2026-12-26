@@ -1,12 +1,21 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::futures::OwnedNotified;
 use tokio::sync::{Notify, RwLock};
+
+/// A task that someone is working on
+#[derive(Default)]
+struct PendingTask {
+    notify: Arc<Notify>,
+    completed: AtomicBool,
+}
 
 /// A helper struct for deduplicating concurrent tasks
 /// Ensures only one instance of a task with a given key runs at a time
 #[derive(Clone)]
 pub struct TaskDeduplicator {
-    pending_tasks: Arc<RwLock<HashMap<String, Arc<Notify>>>>,
+    pending_tasks: Arc<RwLock<HashMap<String, Arc<PendingTask>>>>,
 }
 
 impl TaskDeduplicator {
@@ -22,24 +31,39 @@ impl TaskDeduplicator {
     pub async fn should_execute(&self, key: String) -> TaskHandle {
         let mut tasks = self.pending_tasks.write().await;
 
-        if let Some(notify) = tasks.get(&key) {
-            // Another task is already running for this key
+        if let Some(task) = tasks.get(&key) {
+            // Another task is already running for this key. Start listening
+            // before the lock is released, so its end can't be missed.
             TaskHandle {
                 key: key.clone(),
                 deduplicator: Arc::new(self.clone()),
                 is_executor: false,
-                notify: Some(notify.clone()),
+                waiting_for: Some((task.clone(), task.notify.clone().notified_owned())),
             }
         } else {
             // We're the first/only task for this key
-            let notify = Arc::new(Notify::new());
-            tasks.insert(key.clone(), notify.clone());
+            tasks.insert(key.clone(), Arc::default());
 
             TaskHandle {
                 key,
                 deduplicator: Arc::new(self.clone()),
                 is_executor: true,
-                notify: Some(notify),
+                waiting_for: None,
+            }
+        }
+    }
+
+    /// Get a handle to execute the task, or wait until someone else has
+    /// completed it and return `None`. If the one working on it gives up, for
+    /// example because its client disconnected, someone waiting takes over.
+    pub async fn execute_or_wait(&self, key: String) -> Option<TaskHandle> {
+        loop {
+            let handle = self.should_execute(key.clone()).await;
+            if handle.is_executor() {
+                return Some(handle);
+            }
+            if handle.wait().await {
+                return None;
             }
         }
     }
@@ -62,7 +86,7 @@ pub struct TaskHandle {
     key: String,
     deduplicator: Arc<TaskDeduplicator>,
     is_executor: bool,
-    notify: Option<Arc<Notify>>,
+    waiting_for: Option<(Arc<PendingTask>, OwnedNotified)>,
 }
 
 impl TaskHandle {
@@ -71,13 +95,14 @@ impl TaskHandle {
         self.is_executor
     }
 
-    /// Wait for the task to complete (for non-executors)
-    pub async fn wait(&self) {
-        if !self.is_executor
-            && let Some(notify) = &self.notify
-        {
-            notify.notified().await;
-        }
+    /// Wait for the task to end (for non-executors). Returns whether it was
+    /// completed, and not given up.
+    pub async fn wait(mut self) -> bool {
+        let Some((task, notified)) = self.waiting_for.take() else {
+            return false;
+        };
+        notified.await;
+        task.completed.load(Ordering::Acquire)
     }
 
     /// Mark the task as complete and notify waiters (for executors)
@@ -86,9 +111,10 @@ impl TaskHandle {
         if self.is_executor {
             // Remove the task from pending and notify all waiters
             let mut tasks = self.deduplicator.pending_tasks.write().await;
-            if let Some(notify) = tasks.remove(&self.key) {
+            if let Some(task) = tasks.remove(&self.key) {
                 // Notify all tasks waiting on this key
-                notify.notify_waiters();
+                task.completed.store(true, Ordering::Release);
+                task.notify.notify_waiters();
             }
             // Completion already removed this registration. Drop must not
             // schedule cleanup that could remove a newer executor for the key.
@@ -106,12 +132,16 @@ impl Drop for TaskHandle {
             let deduplicator = self.deduplicator.clone();
             let key = self.key.clone();
 
-            // Spawn a task to clean up asynchronously
-            tokio::spawn(async move {
+            // Spawn a task to clean up asynchronously. There is no runtime
+            // left when a queued job is dropped at shutdown.
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                return;
+            };
+            runtime.spawn(async move {
                 let mut tasks = deduplicator.pending_tasks.write().await;
-                if let Some(notify) = tasks.remove(&key) {
+                if let Some(task) = tasks.remove(&key) {
                     // Notify waiters that the task failed
-                    notify.notify_waiters();
+                    task.notify.notify_waiters();
                 }
             });
         }
@@ -267,5 +297,46 @@ mod tests {
         }
 
         assert_eq!(deduplicator.pending_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_waiter_takes_over_when_the_executor_gives_up() {
+        let deduplicator = TaskDeduplicator::new();
+        let executor = deduplicator.should_execute("a.jpg".into()).await;
+
+        let waiters: Vec<_> = (0..2)
+            .map(|_| {
+                let deduplicator = deduplicator.clone();
+                tokio::spawn(async move {
+                    match deduplicator.execute_or_wait("a.jpg".into()).await {
+                        Some(handle) => {
+                            handle.complete().await;
+                            true
+                        }
+                        None => false,
+                    }
+                })
+            })
+            .collect();
+        sleep(Duration::from_millis(50)).await;
+        drop(executor);
+
+        let mut took_over = 0;
+        for waiter in waiters {
+            let result = tokio::time::timeout(Duration::from_secs(1), waiter);
+            took_over += usize::from(result.await.unwrap().unwrap());
+        }
+        assert!(took_over >= 1);
+        assert_eq!(deduplicator.pending_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_task_is_not_missed_before_waiting() {
+        let deduplicator = TaskDeduplicator::new();
+        let executor = deduplicator.should_execute("a.jpg".into()).await;
+        let waiter = deduplicator.should_execute("a.jpg".into()).await;
+        executor.complete().await;
+        let completed = tokio::time::timeout(Duration::from_secs(1), waiter.wait()).await;
+        assert!(completed.unwrap());
     }
 }
