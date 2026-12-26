@@ -249,6 +249,17 @@ impl PermissionConfig {
         Self::default()
     }
 
+    /// Whether this config itself says what `user` (or a visitor) may do,
+    /// rather than leaving it to the gallery's config.
+    pub fn applies_to(&self, user: Option<&str>) -> bool {
+        match user {
+            Some(user) => {
+                self.default_authenticated_role.is_some() || self.get_user_roles(user).is_some()
+            }
+            None => self.public_role.is_some(),
+        }
+    }
+
     /// Get the default roles that are always available
     pub fn default_roles() -> HashMap<String, Role> {
         let mut roles = HashMap::new();

@@ -652,7 +652,7 @@ This folder is hidden from gallery listings but remains accessible via direct UR
 **Access Control:**
 - Uses flexible role-based permissions (see Permission System below)
 - Folder permissions override gallery-level permissions
-- Access restrictions are hierarchical (parent folder restrictions apply to children)
+- Access restrictions are hierarchical (parent folder restrictions apply to children, unless a child has its own `public_role`, `default_authenticated_role`, or role for the user)
 - Fine-grained control over viewing, downloading, metadata, and more
 
 ## Permission System
