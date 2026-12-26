@@ -16,6 +16,11 @@ interface UserMetadataProps {
   };
 }
 
+function withTag(tags: string[], tag: string): string[] {
+  const normalizedTag = tag.toLowerCase().trim();
+  return normalizedTag && !tags.includes(normalizedTag) ? [...tags, normalizedTag] : tags;
+}
+
 export function UserMetadata({ 
   metadata, 
   imagePath, 
@@ -46,9 +51,12 @@ export function UserMetadata({
     'black-and-white', 'urban', 'rural', 'abstract', 'documentary'
   ];
 
+  // Also when moving on to another image, so that its tags aren't mixed up
   useEffect(() => {
     setSelectedTags(metadata?.tags || []);
-  }, [metadata?.tags]);
+    setShowTagInput(false);
+    setTagInput('');
+  }, [imagePath, metadata?.tags]);
 
   const handlePickStatusChange = async (newStatus: PickStatus | undefined) => {
     if (!isAuthenticated) return;
@@ -223,6 +231,11 @@ export function UserMetadata({
     }
   };
 
+  // The tags with what is still in the input field
+  const editedTags = withTag(selectedTags, tagInput);
+  const savedTags = metadata?.tags || [];
+  const tagsChanged = editedTags.length !== savedTags.length || editedTags.some(t => !savedTags.includes(t));
+
   const handleTagUpdate = async () => {
     if (!isAuthenticated) return;
 
@@ -233,7 +246,7 @@ export function UserMetadata({
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          tags: selectedTags,
+          tags: editedTags,
         }),
       });
 
@@ -249,10 +262,13 @@ export function UserMetadata({
   };
 
   const addTag = (tag: string) => {
-    const normalizedTag = tag.toLowerCase().trim();
-    if (normalizedTag && !selectedTags.includes(normalizedTag)) {
-      setSelectedTags([...selectedTags, normalizedTag]);
-    }
+    setSelectedTags(withTag(selectedTags, tag));
+    setTagInput('');
+  };
+
+  const cancelTagEdit = () => {
+    setSelectedTags(savedTags);
+    setShowTagInput(false);
     setTagInput('');
   };
 
@@ -341,15 +357,15 @@ export function UserMetadata({
         </div>
       )}
 
-      {/* Tags - Hidden for now */}
-      {false && (
+      {/* Tags */}
+      {(selectedTags.length > 0 || permissions.can_add_tags) && (
         <div className="metadata-tags">
           <h4 className="metadata-header">Tags</h4>
           <div className="tags-container">
             {selectedTags.map(tag => (
               <span key={tag} className="tag">
                 {tag}
-                {isAuthenticated && (
+                {showTagInput && (
                   <button
                     className="tag-remove"
                     onClick={() => removeTag(tag)}
@@ -360,7 +376,7 @@ export function UserMetadata({
                 )}
               </span>
             ))}
-            {isAuthenticated && permissions.can_add_tags && (
+            {permissions.can_add_tags && (
               <>
                 {showTagInput ? (
                   <div className="tag-input-container">
@@ -376,8 +392,7 @@ export function UserMetadata({
                             addTag(tagInput);
                           }
                         } else if (e.key === 'Escape') {
-                          setShowTagInput(false);
-                          setTagInput('');
+                          cancelTagEdit();
                         }
                       }}
                       placeholder="Add a tag..."
@@ -386,18 +401,13 @@ export function UserMetadata({
                     <button
                       className="tag-save-btn"
                       onClick={handleTagUpdate}
-                      disabled={selectedTags.length === (metadata?.tags || []).length && 
-                               selectedTags.every(t => (metadata?.tags || []).includes(t))}
+                      disabled={!tagsChanged}
                     >
                       Save
                     </button>
                     <button
                       className="tag-cancel-btn"
-                      onClick={() => {
-                        setSelectedTags(metadata?.tags || []);
-                        setShowTagInput(false);
-                        setTagInput('');
-                      }}
+                      onClick={cancelTagEdit}
                     >
                       Cancel
                     </button>
@@ -407,13 +417,13 @@ export function UserMetadata({
                     className="add-tag-btn"
                     onClick={() => setShowTagInput(true)}
                   >
-                    + Add Tag
+                    {selectedTags.length > 0 ? 'Edit tags' : '+ Add tag'}
                   </button>
                 )}
               </>
             )}
           </div>
-          {isAuthenticated && showTagInput && (
+          {showTagInput && (
             <div className="suggested-tags">
               {suggestedTags
                 .filter(tag => !selectedTags.includes(tag) && tag.includes(tagInput.toLowerCase()))
