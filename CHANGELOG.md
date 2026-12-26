@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Show the right year in the footer. It ignored leap years, so since December 18 it has said 2027.
 - Apply a folder's access restrictions to its subfolders, as documented. A subfolder of a private folder was public unless it had `[permissions]` of its own.
 - Keep folders that a user may not view out of gallery listings, folder previews, and the gallery preview, which gave away their names and file names.
 - Send email through any SMTP server with `provider = "smtp"`.
