@@ -149,3 +149,45 @@ async fn test_cache_headers_for_cached_images() {
         test_data.len().to_string()
     );
 }
+
+#[tokio::test]
+async fn test_remove_image_cache_stops_serving_the_old_image() {
+    let (gallery, temp_dir) = create_test_gallery().await;
+    let photo = temp_dir.path().join("photo.jpg");
+    let save = |width| {
+        image::RgbImage::new(width, 100)
+            .save_with_format(&photo, image::ImageFormat::Jpeg)
+            .unwrap()
+    };
+    let serve = || async {
+        let response = gallery
+            .serve_image(
+                "photo.jpg",
+                Some("medium".to_string()),
+                "image/jpeg",
+                &HeaderMap::new(),
+            )
+            .await;
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            image::load_from_memory(&body).ok().map(|i| i.width()),
+        )
+    };
+
+    save(200);
+    assert_eq!(serve().await, (StatusCode::OK, Some(200)));
+
+    // Replaced by another image of the same name
+    save(300);
+    gallery.remove_image_cache("photo.jpg").await;
+    assert_eq!(serve().await, (StatusCode::OK, Some(300)));
+
+    // Deleted
+    std::fs::remove_file(&photo).unwrap();
+    gallery.remove_image_cache("photo.jpg").await;
+    assert_eq!(serve().await.0, StatusCode::NOT_FOUND);
+}

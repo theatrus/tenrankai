@@ -3151,6 +3151,7 @@ pub async fn delete_gallery_images(
             Ok(()) => {
                 deleted_count += 1;
                 tracing::info!("Deleted image: {} from gallery {}", file_path, gallery);
+                gallery_obj.remove_image_cache(file_path).await;
             }
             Err(e) => {
                 errors.push(format!("Failed to delete {}: {}", file_path, e));
@@ -4191,6 +4192,8 @@ pub async fn move_gallery_images(
                             version_dest.clone(),
                         ))
                         .await;
+                } else {
+                    gallery_obj.remove_image_cache(version_src).await;
                 }
             }
         }
@@ -4214,6 +4217,8 @@ pub async fn move_gallery_images(
             let _ = cache_queue
                 .submit(CacheGenerationRequest::new(&site, &gallery, &dest_path))
                 .await;
+        } else {
+            gallery_obj.remove_image_cache(&source_path).await;
         }
 
         moved_count += 1;

@@ -376,6 +376,9 @@ pub async fn patch_upload(
             "Upload complete"
         );
 
+        // The file may replace one of the same name, or one deleted earlier
+        gallery.remove_image_cache(&info.path).await;
+
         // Refresh metadata synchronously so the image appears immediately on page refresh
         if let Err(e) = gallery.refresh_single_image_metadata(&info.path).await {
             warn!(path = %info.path, error = %e, "Failed to refresh metadata for uploaded image");

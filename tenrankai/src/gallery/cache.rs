@@ -1159,6 +1159,31 @@ impl Gallery {
         deleted
     }
 
+    /// Delete the resized images and tiles of one image. Serving only looks
+    /// for these files by name, so call this when the image is deleted, moved
+    /// or replaced, and before its metadata is refreshed: the number of tiles
+    /// comes from the old dimensions.
+    pub async fn remove_image_cache(&self, image_path: &str) {
+        let mut filenames: Vec<String> = self
+            .resized_cache_filenames(image_path, ImageSize::ALL)
+            .collect();
+        filenames.extend(self.tile_cache_filenames(image_path).await);
+
+        let mut deleted_count = 0;
+        for filename in filenames {
+            if self.cache_storage.exists(&filename).await.unwrap_or(false) {
+                match self.cache_storage.delete(&filename).await {
+                    Ok(_) => deleted_count += 1,
+                    Err(e) => warn!("Failed to delete cache file {}: {}", filename, e),
+                }
+            }
+        }
+
+        if deleted_count > 0 {
+            debug!("Deleted {} cache files for {}", deleted_count, image_path);
+        }
+    }
+
     /// Load all cache filenames into a HashSet for fast lookups.
     pub async fn load_cache_file_set(&self) -> HashSet<String> {
         match self.cache_storage.list("").await {

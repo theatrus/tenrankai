@@ -1,10 +1,7 @@
 //! Background worker that processes cache generation queue.
 
 use super::{CacheCleanupRequest, CacheGenerationRequest, DynCacheQueue, QueueMessage};
-use crate::{
-    gallery::{ImageSize, SharedGallery},
-    site::SiteManager,
-};
+use crate::site::SiteManager;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -164,43 +161,8 @@ impl CacheQueueWorker {
             request.old_path, request.gallery_name
         );
 
-        if let Err(e) = Self::delete_cache_files_for_path(gallery, &request.old_path).await {
-            error!("Failed to cleanup cache for {}: {}", request.old_path, e);
-        } else {
-            debug!("Cleaned up cache for {}", request.old_path);
-        }
-    }
-
-    /// Delete all cache files for a given image path.
-    async fn delete_cache_files_for_path(
-        gallery: &SharedGallery,
-        image_path: &str,
-    ) -> Result<(), crate::gallery::GalleryError> {
-        let mut filenames: Vec<String> = gallery
-            .resized_cache_filenames(image_path, ImageSize::ALL)
-            .collect();
-        filenames.extend(gallery.tile_cache_filenames(image_path).await);
-
-        let mut deleted_count = 0;
-        for filename in filenames {
-            if gallery
-                .cache_storage()
-                .exists(&filename)
-                .await
-                .unwrap_or(false)
-            {
-                match gallery.cache_storage().delete(&filename).await {
-                    Ok(_) => deleted_count += 1,
-                    Err(e) => debug!("Failed to delete cache file {}: {}", filename, e),
-                }
-            }
-        }
-
-        if deleted_count > 0 {
-            debug!("Deleted {} cache files for {}", deleted_count, image_path);
-        }
-
-        Ok(())
+        gallery.remove_image_cache(&request.old_path).await;
+        debug!("Cleaned up cache for {}", request.old_path);
     }
 }
 
@@ -208,7 +170,7 @@ impl CacheQueueWorker {
 mod tests {
     use super::*;
     use crate::{
-        gallery::Gallery,
+        gallery::{Gallery, SharedGallery},
         site::{SiteBuilder, SiteConfig},
     };
     use std::time::{Duration, SystemTime};
