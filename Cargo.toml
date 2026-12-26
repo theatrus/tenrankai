@@ -36,7 +36,7 @@ tracing = "0.1"
 url = "2.5"
 urlencoding = "2"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
-walkdir = "2.5"
+walkdir = "3.1"
 
 # AWS SDKs (disable legacy `rustls` feature to avoid pulling in rustls 0.21)
 aws-config = "1"
@@ -51,8 +51,8 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "h
 sqlx = { version = "0.9", features = ["runtime-tokio", "any", "sqlite", "postgres", "uuid", "chrono"] }
 
 # WebAuthn
-webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
-webauthn-rs-proto = "0.5"
+webauthn-rs = { version = "0.6", features = ["danger-allow-state-serialisation"] }
+webauthn-rs-proto = "0.6"
 
 # Web framework
 axum = { version = "0.8", features = ["macros"] }
@@ -68,9 +68,9 @@ liquid-core = "0.26"
 image = "0.25"
 imageproc = "0.27"
 ab_glyph = "0.2"
-resvg = "0.48"
-usvg = "0.48"
-ico = "0.5"
+resvg = "0.51"
+usvg = "0.51"
+ico = "0.6"
 webp = { version = "0.3", features = ["img"] }
 libwebp-sys = "0.14"
 libavif = { version = "0.15", default-features = false, features = ["codec-aom"] }
@@ -80,7 +80,7 @@ rgb = "0.8"
 
 # EXIF and metadata
 rexif = "0.7"
-quick-xml = "0.42"
+quick-xml = "0.43"
 
 # Markdown
 pulldown-cmark = "0.13"
@@ -101,7 +101,7 @@ reqwest = { version = "0.13", features = ["json"] }
 mime_guess = "2.0"
 rand = "0.10"
 fnv = "1.0"
-lru = "0.18"
+lru = "0.19"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 num_cpus = "1.16"
 
@@ -118,7 +118,7 @@ tenrankai-config-storage = { path = "tenrankai-config-storage" }
 tenrankai-email = { path = "tenrankai-email" }
 tenrankai-image = { path = "tenrankai-image" }
 tenrankai-metadata = { path = "tenrankai-metadata" }
-seiza = "0.18.2"
+seiza = "0.73"
 tenrankai-storage = { path = "tenrankai-storage" }
 tenrankai-users = { path = "tenrankai-users" }
 tenrankai-video = { path = "tenrankai-video" }

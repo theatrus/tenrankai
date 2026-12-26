@@ -419,7 +419,7 @@ impl UserStorage for SqlUserStorage {
         let credential_json = serde_json::to_string(&passkey.credential)
             .map_err(|e| UserStorageError::Serialization(e.to_string()))?;
 
-        let credential_id = passkey.credential.cred_id().as_ref();
+        let credential_id = passkey.credential.cred_id().as_slice();
 
         sqlx::query(
             r#"

@@ -998,6 +998,7 @@ fn solve_bytes_blind(
             wcs,
             matched_stars,
             rms_arcsec,
+            ..
         }) => {
             info!(
                 "astro: blind-solved {path} at {:.3}\"/px, {} stars, RMS {:.2}\" in {:.2}s",
@@ -1049,6 +1050,7 @@ fn solve_bytes(
             wcs,
             matched_stars,
             rms_arcsec,
+            ..
         }) = seiza::solve::solve(&stars, &astro.stars, &hint, (width, height))
         {
             info!(

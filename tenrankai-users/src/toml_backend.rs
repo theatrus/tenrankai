@@ -296,7 +296,7 @@ impl UserStorage for TomlUserStorage {
 
         for (username, user) in &data.users {
             for passkey in &user.passkeys {
-                if passkey.credential.cred_id().as_ref() == credential_id {
+                if passkey.credential.cred_id().as_slice() == credential_id {
                     return Ok(Some((username.clone(), passkey.clone())));
                 }
             }

@@ -162,8 +162,12 @@ impl FaviconRenderer {
 
         // Move CPU-intensive SVG rendering and PNG encoding to blocking thread pool
         tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
-            let rtree = usvg::Tree::from_str(&svg_content, &usvg::Options::default())
-                .map_err(|e| format!("Failed to parse SVG: {}", e))?;
+            let rtree = usvg::Tree::from_str(
+                &svg_content,
+                &usvg::Options::default(),
+                &usvg::Resolvers::default(),
+            )
+            .map_err(|e| format!("Failed to parse SVG: {}", e))?;
 
             let mut pixmap = tiny_skia::Pixmap::new(size, size).ok_or("Failed to create pixmap")?;
 
@@ -245,8 +249,12 @@ impl FaviconRenderer {
 
         // Move CPU-intensive SVG rendering to blocking thread pool
         tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
-            let rtree = usvg::Tree::from_str(&svg_content, &usvg::Options::default())
-                .map_err(|e| format!("Failed to parse SVG: {}", e))?;
+            let rtree = usvg::Tree::from_str(
+                &svg_content,
+                &usvg::Options::default(),
+                &usvg::Resolvers::default(),
+            )
+            .map_err(|e| format!("Failed to parse SVG: {}", e))?;
 
             let mut pixmap = tiny_skia::Pixmap::new(size, size).ok_or("Failed to create pixmap")?;
 
