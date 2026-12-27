@@ -858,7 +858,8 @@ impl Gallery {
 
             // Insert all results into cache
             for (path, metadata_opt) in results {
-                if let Some(metadata) = metadata_opt {
+                if let Some(mut metadata) = metadata_opt {
+                    metadata.sources_changed = sources_changed(&path, &file_mtimes);
                     self.insert_metadata_with_tracking(path, metadata).await;
                     refreshed_count += 1;
                 }
@@ -1382,47 +1383,15 @@ impl Gallery {
                 {
                     return true;
                 }
-                cached_metadata.modification_date
+                // Without `sources_changed`, the entry isn't from a rescan, or
+                // is from before the field existed.
+                cached_metadata
+                    .sources_changed
+                    .or(cached_metadata.modification_date)
             }
         };
 
-        // Get current file modification time from pre-fetched map
-        let current_mtime = file_mtimes.get(relative_path).copied();
-
-        // Check main image file
-        match (current_mtime, cached_mtime) {
-            (Some(current), Some(cached)) if current > cached => {
-                return true;
-            }
-            (Some(_), None) => {
-                // Cached entry has no modification date, refresh to add it
-                return true;
-            }
-            _ => {}
-        }
-
-        // Get sidecar paths
-        let sidecars = SidecarPaths::for_image(relative_path);
-
-        // Check XMP sidecar file using pre-fetched map
-        if let Some(&xmp_mtime) = file_mtimes.get(&sidecars.xmp)
-            && let Some(cached) = cached_mtime
-            && xmp_mtime > cached
-        {
-            return true;
-        }
-
-        // Check markdown sidecar files
-        for md_path in sidecars.markdown_paths() {
-            if let Some(&md_mtime) = file_mtimes.get(md_path)
-                && let Some(cached) = cached_mtime
-                && md_mtime > cached
-            {
-                return true;
-            }
-        }
-
-        false
+        sources_changed(relative_path, file_mtimes) > cached_mtime
     }
 
     /// Extract image metadata using storage abstraction.
@@ -1514,6 +1483,7 @@ impl Gallery {
             preview_ready: false,
             transformed,
             jpeg_gain_map,
+            sources_changed: None,
         })
     }
 
@@ -1667,6 +1637,19 @@ impl Gallery {
         // PersistentCache handles dirty tracking automatically
         self.image_cache.insert(path, metadata).await;
     }
+}
+
+/// The latest modification time of an image and its sidecars.
+fn sources_changed(
+    relative_path: &str,
+    file_mtimes: &std::collections::HashMap<String, SystemTime>,
+) -> Option<SystemTime> {
+    let sidecars = SidecarPaths::for_image(relative_path);
+    std::iter::once(relative_path)
+        .chain(std::iter::once(sidecars.xmp.as_str()))
+        .chain(sidecars.markdown_paths())
+        .filter_map(|path| file_mtimes.get(path).copied())
+        .max()
 }
 
 #[cfg(test)]

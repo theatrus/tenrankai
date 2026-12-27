@@ -1594,6 +1594,7 @@ mod tests {
                     preview_ready: false,
                     transformed: false,
                     jpeg_gain_map: None,
+                    sources_changed: None,
                 },
             )
             .await;
@@ -1859,6 +1860,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            sources_changed: None,
         };
 
         {
@@ -1921,6 +1923,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            sources_changed: None,
         };
 
         {
@@ -1991,6 +1994,56 @@ Hidden folder
     }
 
     #[tokio::test]
+    async fn rescan_reads_an_image_again_only_when_it_or_a_sidecar_changed() {
+        use std::time::{Duration, SystemTime};
+
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let source_dir = temp_dir.path().join("photos");
+        let cache_dir = temp_dir.path().join("cache");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::create_dir_all(&cache_dir).unwrap();
+
+        // `age` in seconds, on the file's own clock.
+        let write = |name: &str, age: u64| {
+            let file = std::fs::File::create(source_dir.join(name)).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age))
+                .unwrap();
+        };
+        // A caption that was written after the photo.
+        write("photo.png", 1000);
+        write("photo.png.md", 500);
+
+        let config = crate::GallerySystemConfig {
+            name: "test".to_string(),
+            source_directory: source_dir.to_string_lossy().to_string(),
+            cache_directory: cache_dir.to_string_lossy().to_string(),
+            ..Default::default()
+        };
+        let source_storage = create_test_storage_from_path(&source_dir);
+        let cache_storage = create_test_storage(&config.cache_directory);
+        let gallery = Gallery::new(config, source_storage, cache_storage);
+
+        // Rescans, and says whether that read the photo again.
+        let reads_again = async || {
+            if let Some(metadata) = gallery.image_cache.write_all().await.get_mut("photo.png") {
+                metadata.color_profile = Some("not read again".to_string());
+            }
+            gallery.refresh_all_metadata().await.unwrap();
+            let cache = gallery.image_cache.read_all().await;
+            cache["photo.png"].color_profile.is_none()
+        };
+
+        assert!(reads_again().await, "the first time");
+        assert!(!reads_again().await, "nothing changed");
+        write("photo.png.md", 100);
+        assert!(reads_again().await, "the caption changed");
+        assert!(!reads_again().await, "nothing changed since");
+        write("photo.png", 10);
+        assert!(reads_again().await, "the photo changed");
+        assert!(!reads_again().await, "nothing changed since then");
+    }
+
+    #[tokio::test]
     async fn test_cache_cleanup_integration() {
         use super::super::ImageMetadata;
         use std::sync::Arc;
@@ -2034,6 +2087,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            sources_changed: None,
         };
 
         {
@@ -2135,6 +2189,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            sources_changed: None,
         };
         gallery
             .image_cache
@@ -2233,6 +2288,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            sources_changed: None,
         };
         gallery
             .image_cache
@@ -2389,6 +2445,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            sources_changed: None,
         };
         gallery
             .image_cache

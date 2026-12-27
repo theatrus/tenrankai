@@ -324,6 +324,10 @@ pub(crate) struct ImageMetadata {
     pub transformed: bool,
     #[serde(default)]
     pub jpeg_gain_map: Option<bool>,
+    /// When the image or one of its sidecars last changed, as the rescan
+    /// that read them saw it. None until a rescan has read the image.
+    #[serde(default)]
+    pub sources_changed: Option<SystemTime>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
