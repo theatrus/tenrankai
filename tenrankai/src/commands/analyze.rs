@@ -124,13 +124,16 @@ pub async fn handle_analyze_command(
 }
 
 /// Collect list of images that need analysis
-async fn collect_images_to_analyze(
+pub(super) async fn collect_images_to_analyze(
     gallery: &Gallery,
     folder: Option<&str>,
     limit: Option<usize>,
     force: bool,
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let mut images = Vec::new();
+
+    // The server does this when it starts; a scan only reads the cache
+    gallery.refresh_folder_cache().await?;
 
     // Scan the gallery directory
     let scan_path = folder.unwrap_or("");
@@ -177,11 +180,15 @@ async fn collect_images_recursive(
             }
         } else {
             // This is an image
-            let relative_path = if current_path.is_empty() {
-                item.name.clone()
-            } else {
-                format!("{}/{}", current_path, item.name)
+            // Not `name`, which is "Image 3" unless images are indexed by filename
+            let Some(relative_path) = item.file_path.clone() else {
+                continue;
             };
+
+            // The model takes pictures, not videos
+            if tenrankai_video::is_video_path(&relative_path) {
+                continue;
+            }
 
             // Check if already analyzed (unless force is set)
             // Use canonical path so all versions share metadata
@@ -322,7 +329,9 @@ async fn build_image_context(gallery: &Gallery, relative_path: &str) -> ImageCon
     // Get title and description from user metadata storage
     if let Some(user_meta) = gallery
         .user_metadata_storage
-        .load(relative_path)
+        .load(&crate::gallery::grouping::canonical_metadata_path(
+            relative_path,
+        ))
         .await
         .ok()
         .flatten()

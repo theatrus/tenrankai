@@ -151,10 +151,12 @@ async fn analyze_gallery_images(
             }
         };
 
-        // Load existing metadata or create new using relative path
+        // Load existing metadata or create new. Like in the check for images
+        // that need analysis, all versions share the same metadata.
+        let canonical_path = crate::gallery::grouping::canonical_metadata_path(&relative_path);
         let mut metadata = gallery
             .user_metadata_storage
-            .load(&relative_path)
+            .load(&canonical_path)
             .await
             .ok()
             .flatten()
@@ -166,7 +168,7 @@ async fn analyze_gallery_images(
         // Save metadata
         if let Err(e) = gallery
             .user_metadata_storage
-            .save(&relative_path, &metadata)
+            .save(&canonical_path, &metadata)
             .await
         {
             error!(
@@ -224,11 +226,9 @@ async fn collect_images_needing_analysis(
             .await?;
             images.extend(sub_images);
         } else {
-            // Check if this image needs analysis
-            let relative_path = if path.is_empty() {
-                item.name.clone()
-            } else {
-                format!("{}/{}", path, item.name)
+            // Not `name`, which is "Image 3" unless images are indexed by filename
+            let Some(relative_path) = item.file_path else {
+                continue;
             };
 
             // The model takes pictures. A video would be read whole, fail, and
@@ -310,7 +310,9 @@ async fn build_image_context(gallery: &Gallery, relative_path: &str) -> ImageCon
     // Get title and description from user metadata storage
     if let Some(user_meta) = gallery
         .user_metadata_storage
-        .load(relative_path)
+        .load(&crate::gallery::grouping::canonical_metadata_path(
+            relative_path,
+        ))
         .await
         .ok()
         .flatten()
@@ -336,36 +338,96 @@ async fn build_image_context(gallery: &Gallery, relative_path: &str) -> ImageCon
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::storage::FilesystemStorage;
+    use crate::{config::ImageIndexingMode, openai::OpenAIConfig, storage::FilesystemStorage};
+
+    /// A client for a server that finds a bridge in every image
+    pub(crate) async fn test_client() -> OpenAIClient {
+        let answer = serde_json::json!({ "id": "1", "output": [{
+            "type": "message",
+            "role": "assistant",
+            "content": [{
+                "type": "output_text",
+                "text": r#"{"keywords": ["bridge"], "alt_text": "A bridge"}"#,
+            }],
+        }]});
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(move || async move { axum::Json(answer) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        OpenAIClient::new(OpenAIConfig {
+            api_key: "key".into(),
+            api_url,
+            rate_limit_ms: 0,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    pub(crate) async fn gallery(
+        source: &std::path::Path,
+        cache: &std::path::Path,
+        image_indexing: ImageIndexingMode,
+    ) -> Gallery {
+        let gallery = Gallery::new(
+            crate::GallerySystemConfig {
+                source_directory: source.display().to_string(),
+                cache_directory: cache.display().to_string(),
+                video: Some(tenrankai_video::VideoSettings::default()),
+                image_indexing,
+                ..Default::default()
+            },
+            Arc::new(FilesystemStorage::new(source)),
+            Arc::new(FilesystemStorage::new(cache)),
+        );
+        gallery.refresh_folder_cache().await.unwrap();
+        gallery
+    }
 
     #[tokio::test]
     async fn videos_take_no_place_in_a_batch() {
-        let source = tempfile::tempdir().unwrap();
-        let cache = tempfile::tempdir().unwrap();
-        image::RgbImage::new(4, 4)
-            .save(source.path().join("photo.jpg"))
-            .unwrap();
-        for name in ["a.mp4", "b.MOV", "z.webm"] {
-            std::fs::write(source.path().join(name), b"video").unwrap();
+        for indexing in [ImageIndexingMode::Filename, ImageIndexingMode::UniqueId] {
+            let source = tempfile::tempdir().unwrap();
+            let cache = tempfile::tempdir().unwrap();
+            std::fs::create_dir(source.path().join("album")).unwrap();
+            for name in ["a.mp4", "b.MOV", "photo.jpg", "z.webm"] {
+                std::fs::write(source.path().join("album").join(name), b"media").unwrap();
+            }
+            let gallery = gallery(source.path(), cache.path(), indexing).await;
+
+            let images = collect_images_needing_analysis(&gallery, "", 1)
+                .await
+                .unwrap();
+            assert_eq!(images, ["album/photo.jpg"]);
         }
-        let gallery = Gallery::new(
-            crate::GallerySystemConfig {
-                source_directory: source.path().display().to_string(),
-                cache_directory: cache.path().display().to_string(),
-                video: Some(tenrankai_video::VideoSettings::default()),
-                ..Default::default()
-            },
-            Arc::new(FilesystemStorage::new(source.path())),
-            Arc::new(FilesystemStorage::new(cache.path())),
-        );
+    }
 
-        gallery.refresh_folder_cache().await.unwrap();
+    #[tokio::test]
+    async fn analyzes_each_image_once() {
+        let client = test_client().await;
 
-        let images = collect_images_needing_analysis(&gallery, "", 1)
-            .await
-            .unwrap();
-        assert_eq!(images, ["photo.jpg"]);
+        for indexing in [ImageIndexingMode::Filename, ImageIndexingMode::UniqueId] {
+            let source = tempfile::tempdir().unwrap();
+            let cache = tempfile::tempdir().unwrap();
+            for name in ["one.jpg", "two_v2.jpg"] {
+                std::fs::write(source.path().join(name), b"image").unwrap();
+            }
+            let gallery = gallery(source.path(), cache.path(), indexing).await;
+
+            for expected in [2, 0] {
+                let analyzed = analyze_gallery_images(&client, &gallery, "main", 10)
+                    .await
+                    .unwrap();
+                assert_eq!(analyzed, expected);
+            }
+            for name in ["one.jpg", "two.jpg"] {
+                let metadata = gallery.user_metadata_storage.load(name).await.unwrap();
+                assert!(metadata.unwrap().has_ai_analysis());
+            }
+        }
     }
 }

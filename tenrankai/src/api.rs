@@ -1651,10 +1651,11 @@ pub async fn analyze_image_handler(
         }
     };
 
-    // Load existing metadata or create new using relative path
+    // Load existing metadata or create new. All versions of an image share it.
+    let canonical_path = crate::gallery::grouping::canonical_metadata_path(&resolved_path);
     let mut metadata = gallery
         .user_metadata_storage
-        .load(&resolved_path)
+        .load(&canonical_path)
         .await
         .ok()
         .flatten()
@@ -1666,7 +1667,7 @@ pub async fn analyze_image_handler(
     // Save metadata
     if let Err(e) = gallery
         .user_metadata_storage
-        .save(&resolved_path, &metadata)
+        .save(&canonical_path, &metadata)
         .await
     {
         error!("Failed to save AI analysis metadata: {}", e);
@@ -1759,7 +1760,9 @@ async fn build_image_context(
     // Get title and description from user metadata storage
     if let Some(user_meta) = gallery
         .user_metadata_storage
-        .load(relative_path)
+        .load(&crate::gallery::grouping::canonical_metadata_path(
+            relative_path,
+        ))
         .await
         .ok()
         .flatten()
@@ -1880,11 +1883,9 @@ pub async fn analyze_folder_handler(
             break;
         }
 
-        // Build the full path for this image
-        let relative_path = if folder_path.is_empty() {
-            image.name.clone()
-        } else {
-            format!("{}/{}", folder_path, image.name)
+        // Not `name`, which is "Image 3" unless images are indexed by filename
+        let Some(relative_path) = image.file_path else {
+            continue;
         };
 
         // Use canonical path for metadata (strips version suffix so all versions share metadata)
@@ -1948,10 +1949,11 @@ pub async fn analyze_folder_handler(
             }
         };
 
-        // Load existing metadata or create new using relative path
+        // Load existing metadata or create new. All versions of an image share it.
+        let canonical_path = crate::gallery::grouping::canonical_metadata_path(&relative_path);
         let mut metadata = gallery
             .user_metadata_storage
-            .load(&relative_path)
+            .load(&canonical_path)
             .await
             .ok()
             .flatten()
@@ -1963,7 +1965,7 @@ pub async fn analyze_folder_handler(
         // Save metadata
         if let Err(e) = gallery
             .user_metadata_storage
-            .save(&relative_path, &metadata)
+            .save(&canonical_path, &metadata)
             .await
         {
             error!(
@@ -2587,6 +2589,72 @@ roles = ["viewer"]
         let cookie_value = format!("auth={}", signed_cookie);
         headers.insert("cookie", HeaderValue::from_str(&cookie_value).unwrap());
         headers
+    }
+
+    #[tokio::test]
+    async fn analyze_buttons_save_where_all_versions_find_it() {
+        use crate::config::ImageIndexingMode;
+        use crate::openai::background::tests::{gallery, test_client};
+
+        for indexing in [ImageIndexingMode::Filename, ImageIndexingMode::UniqueId] {
+            for folder_button in [false, true] {
+                let (mut app_state, _temp_dir) = create_test_app_state().await;
+                let source = TempDir::new().unwrap();
+                let cache = TempDir::new().unwrap();
+                let album = source.path().join("album");
+                fs::create_dir(&album).await.unwrap();
+                fs::write(album.join("photo_v2.jpg"), b"image")
+                    .await
+                    .unwrap();
+                fs::write(
+                    album.join("_folder.md"),
+                    "+++\n[permissions]\npublic_role = \"analyst\"\n[permissions.roles.analyst]\nname = \"analyst\"\npermissions = { can_view = true, can_analyze_images = true }\n+++\n",
+                )
+                .await
+                .unwrap();
+                let gallery = Arc::new(gallery(source.path(), cache.path(), indexing).await);
+                app_state.openai_client = Some(Arc::new(test_client().await));
+                Arc::get_mut(&mut app_state.site)
+                    .unwrap()
+                    .resources
+                    .galleries = Arc::new(HashMap::from([("test".to_string(), gallery.clone())]));
+
+                let auth = || crate::login::OptionalAuth::new(None);
+                if folder_button {
+                    for expected in [1, 0] {
+                        let response = analyze_folder_handler(
+                            ResolvedState(app_state.clone()),
+                            Path(("test".to_string(), "album".to_string())),
+                            auth(),
+                            Json(AnalyzeFolderRequest {
+                                limit: 10,
+                                force: false,
+                            }),
+                        )
+                        .await
+                        .into_response();
+                        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                            .await
+                            .unwrap();
+                        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(body["analyzed"], expected, "{body}");
+                    }
+                } else {
+                    let response = analyze_image_handler(
+                        ResolvedState(app_state.clone()),
+                        Path(("test".to_string(), "album/photo_v2.jpg".to_string())),
+                        auth(),
+                    )
+                    .await
+                    .into_response();
+                    assert_eq!(response.status(), 200);
+                }
+
+                let metadata = gallery.user_metadata_storage.load("album/photo.jpg").await;
+                assert!(metadata.unwrap().unwrap().has_ai_analysis());
+                assert!(!album.join("photo_v2.toml").exists());
+            }
+        }
     }
 
     #[tokio::test]
