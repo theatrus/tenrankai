@@ -648,8 +648,9 @@ pub struct FolderPermissionsResponse {
 #[derive(Debug, Deserialize)]
 pub struct UpdateFolderPermissionsRequest {
     pub hidden: bool,
+    /// Left out: they stay as they are
     #[serde(default)]
-    pub hidden_images: Vec<String>,
+    pub hidden_images: Option<Vec<String>>,
     pub permissions: PermissionConfigDto,
     pub description: String,
     #[serde(default)]

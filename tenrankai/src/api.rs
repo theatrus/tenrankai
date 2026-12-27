@@ -2094,35 +2094,15 @@ pub async fn update_folder_description_handler(
         return response;
     }
 
-    // Build the path to _folder.md
-    let folder_md_path = if folder_path.is_empty() {
-        "_folder.md".to_string()
-    } else {
-        format!("{}/_folder.md", folder_path)
-    };
-
-    // Read existing _folder.md content to preserve TOML frontmatter
-    let existing_content = gallery
-        .source_storage
-        .read_to_string(&folder_md_path)
-        .await
-        .ok();
-
-    // Parse existing TOML frontmatter if present
-    let mut existing_config: Option<toml_edit::DocumentMut> = None;
-    if let Some(ref content) = existing_content
-        && content.trim_start().starts_with("+++")
-    {
-        let parts: Vec<&str> = content.splitn(3, "+++").collect();
-        if parts.len() >= 3
-            && let Ok(doc) = parts[1].parse::<toml_edit::DocumentMut>()
-        {
-            existing_config = Some(doc);
+    let mut file = match gallery.read_folder_file(&folder_path).await {
+        Ok(file) => file,
+        Err(e) => {
+            error!("Failed to read folder settings: {}", e);
+            let mut response = ApiResponse::InternalServerError.into_response();
+            response.headers_mut().extend(no_cache_headers());
+            return response;
         }
-    }
-
-    // Build new content - title is stored as # Title in markdown, not in TOML
-    let toml_doc = existing_config.unwrap_or_default();
+    };
 
     // Build markdown content with title as # heading if provided
     let markdown_content = if let Some(ref title) = request.title {
@@ -2135,20 +2115,8 @@ pub async fn update_folder_description_handler(
         request.description.clone()
     };
 
-    // Build the final file content (preserve existing TOML for hidden/permissions, but not title)
-    let new_content = if toml_doc.is_empty() {
-        // No frontmatter needed, just markdown
-        markdown_content.clone()
-    } else {
-        format!("+++\n{}+++\n\n{}", toml_doc, markdown_content)
-    };
-
-    // Write to storage
-    if let Err(e) = gallery
-        .source_storage
-        .write(&folder_md_path, new_content.as_bytes().to_vec().into())
-        .await
-    {
+    file.description = markdown_content.clone();
+    if let Err(e) = gallery.write_folder_file(&folder_path, &file).await {
         error!("Failed to write folder description: {}", e);
         let mut response = ApiResponse::InternalServerError.into_response();
         response.headers_mut().extend(no_cache_headers());
@@ -2158,51 +2126,12 @@ pub async fn update_folder_description_handler(
     // Update the folder metadata in cache (don't remove - that breaks the gallery!)
     // Get current cached entry, update only the metadata, and re-insert
     if let Some(mut cached_entry) = gallery.folder_cache.get(&folder_path).await {
-        // Build new FolderMetadata with updated description
-        // Note: title is NOT stored in config, only in markdown as # Title
-        let new_metadata = crate::gallery::FolderMetadata {
-            config: crate::gallery::FolderConfig {
-                astro: false,
-                hidden: cached_entry
-                    .metadata
-                    .as_ref()
-                    .map(|m| m.config.hidden)
-                    .unwrap_or(false),
-                hidden_images: cached_entry
-                    .metadata
-                    .as_ref()
-                    .map(|m| m.config.hidden_images.clone())
-                    .unwrap_or_default(),
-                permissions: cached_entry
-                    .metadata
-                    .as_ref()
-                    .map(|m| m.config.permissions.clone())
-                    .unwrap_or_default(),
-                grid_mode: cached_entry
-                    .metadata
-                    .as_ref()
-                    .and_then(|m| m.config.grid_mode.clone()),
-                max_columns: cached_entry
-                    .metadata
-                    .as_ref()
-                    .and_then(|m| m.config.max_columns),
-                sort_order: cached_entry
-                    .metadata
-                    .as_ref()
-                    .and_then(|m| m.config.sort_order),
-                sort_direction: cached_entry
-                    .metadata
-                    .as_ref()
-                    .and_then(|m| m.config.sort_direction),
-                custom_order: cached_entry
-                    .metadata
-                    .as_ref()
-                    .map(|m| m.config.custom_order.clone())
-                    .unwrap_or_default(),
-            },
-            description_markdown: markdown_content.clone(),
-        };
-        cached_entry.metadata = Some(new_metadata);
+        if let Ok(config) = file.config() {
+            cached_entry.metadata = Some(crate::gallery::FolderMetadata {
+                config,
+                description_markdown: markdown_content.clone(),
+            });
+        }
         cached_entry.metadata_last_modified = Some(std::time::SystemTime::now());
         gallery
             .folder_cache

@@ -191,6 +191,8 @@ impl RolePermissions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Role {
+    /// The key in `roles` is the name that counts
+    #[serde(default)]
     pub name: String,
     pub permissions: RolePermissions,
     #[serde(skip_serializing_if = "Option::is_none")]

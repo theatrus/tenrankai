@@ -38,6 +38,9 @@ pub enum GalleryError {
     #[error("Access denied")]
     AccessDenied,
 
+    #[error("{path} has an error, so it can't be changed: {error}")]
+    BrokenFolderFile { path: String, error: String },
+
     #[error("Processing error: {0}")]
     ProcessingError(String),
 }

@@ -5,6 +5,7 @@ pub(crate) mod duplicate_choices;
 pub(crate) mod duplicates;
 mod error;
 mod faces;
+mod folder_file;
 pub mod grouping;
 mod handlers;
 pub mod image_processing;
