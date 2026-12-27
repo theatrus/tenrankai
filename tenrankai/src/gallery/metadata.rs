@@ -591,6 +591,8 @@ impl Gallery {
             )
             .await;
 
+        self.set_folder_hide_faces(self.folder_cache.read_all().await.iter());
+
         // Bubble up count and size changes to parent folders
         let mut current = folder_path.to_string();
         while let Some(last_slash) = current.rfind('/') {
@@ -920,6 +922,7 @@ impl Gallery {
         // Check if storage has a newer cache file before expensive refresh
         match self.folder_cache.load_if_newer(&self.cache_storage).await {
             Ok(true) => {
+                self.set_folder_hide_faces(self.folder_cache.read_all().await.iter());
                 info!(
                     "Folder cache reloaded from storage ({} entries)",
                     self.folder_cache.len().await
@@ -1284,6 +1287,8 @@ impl Gallery {
 
         // Drop the read lock before replacing cache (we're done with indexer now)
         drop(indexer);
+
+        self.set_folder_hide_faces(new_cache.iter());
 
         // Replace entire folder cache
         self.folder_cache.replace_all(new_cache.clone()).await;

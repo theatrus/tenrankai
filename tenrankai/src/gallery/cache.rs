@@ -159,6 +159,7 @@ impl Gallery {
         if let Err(e) = self.folder_cache.load(&self.cache_storage).await {
             warn!("Failed to load folder metadata cache: {}", e);
         }
+        self.set_folder_hide_faces(self.folder_cache.read_all().await.iter());
 
         if self.config.find_duplicates
             && let Err(e) = self.fingerprints.load(&self.cache_storage).await
@@ -444,7 +445,6 @@ impl Gallery {
         let mut hasher = Sha256::new();
         hasher.update(path);
         hasher.update(size);
-        hasher.update(self.faces_revision());
         hex::encode(hasher.finalize())
     }
 
@@ -475,6 +475,7 @@ impl Gallery {
         }
 
         cache_key.push_str(jpeg_derivative_revision(path, format));
+        cache_key.push_str(&self.faces_revision_of(path));
         self.generate_cache_key(path, &cache_key)
     }
 
@@ -508,7 +509,7 @@ impl Gallery {
             tile_size,
             is_retina,
             format,
-            &self.faces_revision(),
+            &self.faces_revision_of(path),
         )
     }
 
@@ -568,7 +569,8 @@ impl Gallery {
 
     /// Generate a composite cache filename using the type-safe CacheType system
     pub(crate) fn generate_composite_cache_filename(&self, gallery_path: &str) -> String {
-        let path_key = self.generate_safe_path_key(gallery_path);
+        let path_key =
+            self.generate_safe_path_key(gallery_path) + &self.faces_revision_in(gallery_path);
         let cache_type = CacheType::composite(self.config.name.clone(), path_key.clone());
 
         // Generate a unique identifier for this specific composite
@@ -604,7 +606,8 @@ impl Gallery {
 
     /// Generate a composite cache key with full context (legacy API compatibility)
     pub fn generate_composite_cache_key_with_context(&self, gallery_path: &str) -> String {
-        let path_key = self.generate_safe_path_key(gallery_path);
+        let path_key =
+            self.generate_safe_path_key(gallery_path) + &self.faces_revision_in(gallery_path);
         format!("composite_{}_{}", self.config.name, path_key)
     }
 
@@ -695,9 +698,7 @@ impl Gallery {
         // Images that wait for a face check stay in the listing, so that owners
         // can find them.
         let waits_for_check = self
-            .config
-            .hide_faces
-            .as_ref()
+            .hide_faces_of(relative_path)
             .is_some_and(|settings| settings.check_first);
         let is_ready = waits_for_check
             || sizes.iter().all(|size| {

@@ -1,6 +1,6 @@
 //! Reading and changing the `_folder.md` of a folder.
 
-use super::{FolderConfig, FolderMetadata, Gallery, GalleryError};
+use super::{FolderConfig, FolderHideFaces, FolderMetadata, Gallery, GalleryError};
 use crate::permissions::PermissionConfig;
 use crate::storage::StorageError;
 use toml_edit::{DocumentMut, Item, Value};
@@ -65,6 +65,22 @@ impl FolderFile {
         }
     }
 
+    pub(crate) fn set_hide_faces(&mut self, setting: Option<&FolderHideFaces>) {
+        // It can be a value or a table, and a table must come after the values
+        self.settings.remove("hide_faces");
+        let value = match setting {
+            None => return,
+            Some(FolderHideFaces::Switch(on)) => Value::from(*on),
+            Some(FolderHideFaces::Settings(settings)) => {
+                let mut table = toml_edit::InlineTable::new();
+                table.insert("style", settings.style.as_str().into());
+                table.insert("check_first", settings.check_first.into());
+                Value::InlineTable(table)
+            }
+        };
+        self.settings["hide_faces"] = toml_edit::value(value);
+    }
+
     pub(crate) fn add_user_role(&mut self, username: &str, role: &str) -> Result<(), String> {
         let mut user_roles = self.config()?.permissions.user_roles;
         match user_roles.iter_mut().find(|r| r.username == username) {
@@ -99,10 +115,11 @@ impl FolderFile {
     }
 }
 
-fn closed() -> FolderMetadata {
+fn closed(hide_faces: bool) -> FolderMetadata {
     FolderMetadata {
         config: FolderConfig {
             permissions: PermissionConfig::closed(),
+            hide_faces: hide_faces.then_some(FolderHideFaces::Switch(true)),
             ..Default::default()
         },
         description_markdown: String::new(),
@@ -148,7 +165,7 @@ impl Gallery {
             Err(e) => {
                 warn!("Failed to read {}: {}", path, e);
                 let known = self.folder_cache.get(folder).await;
-                return known.map_or_else(|| Some(closed()), |known| known.metadata);
+                return known.map_or_else(|| Some(closed(true)), |known| known.metadata);
             }
         };
         let parsed = FolderFile::parse(&content)
@@ -160,7 +177,7 @@ impl Gallery {
             }),
             Err(e) => {
                 warn!("Closing folder '{folder}' to visitors, because {path} has an error: {e}");
-                Some(closed())
+                Some(closed(content.contains("hide_faces")))
             }
         }
     }
@@ -189,6 +206,34 @@ mod tests {
         let roles = |user| config.permissions.get_user_roles(user).unwrap().to_vec();
         assert_eq!(roles("ann"), ["viewer", "admin"]);
         assert_eq!(roles("bob"), ["viewer"]);
+    }
+
+    #[test]
+    fn hide_faces_takes_all_its_forms() {
+        use tenrankai_faces::{CoverStyle, HideFaces};
+        let mosaic = FolderHideFaces::Settings(HideFaces {
+            style: CoverStyle::Mosaic,
+            check_first: true,
+        });
+        let mut file = FolderFile::parse(
+            "+++\n[permissions]\npublic_role = \"none\"\n[hide_faces]\nstyle = \"mosaic\"\ncheck_first = true\n+++\n",
+        )
+        .unwrap();
+        assert_eq!(file.config().unwrap().hide_faces, Some(mosaic.clone()));
+        for setting in [
+            Some(mosaic),
+            Some(FolderHideFaces::Switch(true)),
+            Some(FolderHideFaces::Switch(false)),
+            None,
+        ] {
+            file.set_hide_faces(setting.as_ref());
+            let config = FolderFile::parse(&file.content())
+                .unwrap()
+                .config()
+                .unwrap();
+            assert_eq!(config.hide_faces, setting);
+            assert_eq!(config.permissions.public_role.as_deref(), Some("none"));
+        }
     }
 
     #[test]

@@ -33,12 +33,12 @@ async fn owned_image(
     let gallery = app_state
         .galleries()
         .get(gallery_name)
-        .filter(|gallery| gallery.hides_faces())
         .ok_or(ApiResponse::NotFound)?;
     let path = {
         let indexer = gallery.image_indexer.read().await;
         indexer.get_path(&image_path).map(str::to_string)
     }
+    .filter(|path| gallery.hides_faces(path))
     .ok_or(ApiResponse::NotFound)?;
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     let permissions = crate::permissions::resolve_permissions_for_path(

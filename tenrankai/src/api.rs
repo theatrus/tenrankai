@@ -242,7 +242,7 @@ pub async fn gallery_composite_preview_handler_for_named(
     let composite_cache_key = gallery.generate_composite_cache_key_with_context(&gallery_path);
     let cache_filename = gallery.generate_composite_cache_filename(&gallery_path);
 
-    if gallery.hides_faces() {
+    if gallery.hide_faces_in(&gallery_path).is_some() {
         // Deletes the cached preview if an owner has changed the faces to hide
         let (_, images) = gallery
             .list_directory(&gallery_path)
@@ -311,7 +311,7 @@ pub async fn gallery_composite_preview_handler_for_named(
                 .await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             item.file_path = Some(local.display().to_string());
-        } else if gallery.hides_faces() {
+        } else if gallery.hides_faces(path) {
             let covered = match gallery.covered_jpeg(path, "gallery").await {
                 Ok(covered) => covered,
                 Err(e) => {
@@ -819,7 +819,8 @@ pub async fn image_detail_api_handler_for_named(
         next_image,
         prev_images,
         next_images,
-        hides_faces: gallery.hides_faces() && user_permissions.permissions.owner_access,
+        hides_faces: gallery.hides_faces(&resolved_path)
+            && user_permissions.permissions.owner_access,
         permissions: user_permissions.permissions,
         tile_config,
         is_hidden,

@@ -1,11 +1,12 @@
-//! Hides faces in galleries with a `[hide_faces]` table.
+//! Hides faces in galleries and folders with a `hide_faces` setting.
 //!
 //! All resized images, tiles and previews are made from what
 //! [`ImageLoader::load`] returns, so faces are already covered there. When
 //! anything goes wrong it returns an error, and visitors get a placeholder:
 //! never the original.
 
-use super::{Gallery, GalleryError, grouping};
+use super::core::parent_folder;
+use super::{CachedFolderMetadata, Gallery, GalleryError, grouping};
 use crate::gallery::image_processing::{LoadedImage, OutputFormat};
 use crate::metadata_storage::{FaceBox, FaceCheck, MetadataStorage};
 use crate::storage::{DynStorage, StorageError, storage_read_sync, storage_write_sync};
@@ -14,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tenrankai_faces::{DETECTOR_VERSION, FaceDetector, HideFaces, Region};
@@ -23,6 +25,9 @@ use tracing::{debug, warn};
 /// How often to look for face checks that another server, or a person with an
 /// editor, wrote to a sidecar.
 const CHECKS_REFRESH: Duration = Duration::from_secs(60);
+
+/// For each folder that has a setting: how to hide faces, or None to show them.
+pub(crate) type FolderSettings = HashMap<String, Option<HideFaces>>;
 
 fn detector() -> Result<&'static FaceDetector, GalleryError> {
     static DETECTOR: OnceLock<Result<FaceDetector, String>> = OnceLock::new();
@@ -215,6 +220,17 @@ impl ImageLoader {
     }
 }
 
+fn faces_revision(settings: Option<&HideFaces>) -> String {
+    settings.map_or_else(String::new, |settings| {
+        format!(
+            "_faces_{}_{}{}",
+            settings.style.as_str(),
+            DETECTOR_VERSION,
+            if settings.check_first { "_checked" } else { "" }
+        )
+    })
+}
+
 fn region(face: &FaceBox) -> Region {
     Region {
         x: face.x,
@@ -225,40 +241,106 @@ fn region(face: &FaceBox) -> Region {
 }
 
 impl Gallery {
-    pub fn hides_faces(&self) -> bool {
-        self.config.hide_faces.is_some()
+    /// Call this whenever the settings of folders may have changed, before
+    /// images are served with them.
+    pub(crate) fn set_folder_hide_faces<'a>(
+        &self,
+        folders: impl Iterator<Item = (&'a String, &'a CachedFolderMetadata)>,
+    ) {
+        let settings = folders
+            .filter_map(|(folder, cached)| {
+                let setting = cached.metadata.as_ref()?.config.hide_faces.as_ref()?;
+                Some((folder.clone(), setting.settings()))
+            })
+            .collect();
+        *self
+            .folder_hide_faces
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = settings;
     }
 
-    pub(crate) fn image_loader(&self) -> ImageLoader {
+    /// How to hide the faces of images in a folder: as the folder says, or the
+    /// nearest one above it that says something, or else the gallery.
+    pub(crate) fn hide_faces_in(&self, folder: &str) -> Option<HideFaces> {
+        let settings = self
+            .folder_hide_faces
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        if !settings.is_empty() {
+            let mut folder = folder.trim_matches('/');
+            loop {
+                if let Some(setting) = settings.get(folder) {
+                    return setting.clone();
+                }
+                if folder.is_empty() {
+                    break;
+                }
+                folder = parent_folder(folder);
+            }
+        }
+        self.config.hide_faces.clone()
+    }
+
+    pub(crate) fn hide_faces_of(&self, path: &str) -> Option<HideFaces> {
+        self.hide_faces_in(parent_folder(path))
+    }
+
+    pub(crate) fn hides_faces(&self, path: &str) -> bool {
+        self.hide_faces_of(path).is_some()
+    }
+
+    /// Whether to leave out a file because it's a video. Faces in videos can't
+    /// be hidden.
+    pub(crate) fn leaves_out_video(&self, path: &str) -> bool {
+        tenrankai_video::is_video_path(path)
+            && (self.config.video.is_none() || self.hides_faces(path))
+    }
+
+    pub(crate) fn image_loader(&self, path: &str) -> ImageLoader {
+        let hide_faces = self.hide_faces_of(path);
         ImageLoader {
             source: self.source_storage.clone(),
             cache: self.cache_storage.clone(),
             metadata: self.user_metadata_storage.clone(),
-            hide_faces: self.config.hide_faces.clone(),
-            revision: self.faces_revision(),
+            revision: faces_revision(hide_faces.as_ref()),
+            hide_faces,
         }
+    }
+
+    /// The loader for files with names made after `revision` was read. An
+    /// error if the setting has changed since: an image that shows faces must
+    /// never get the name of one that hides them.
+    pub(crate) fn image_loader_for(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<ImageLoader, GalleryError> {
+        let loader = self.image_loader(path);
+        if loader.revision != revision {
+            return Err(GalleryError::ProcessingError(
+                "The setting for hiding faces has just changed".to_string(),
+            ));
+        }
+        Ok(loader)
     }
 
     /// Part of the name of every cached image, so that files made with other
     /// settings, or before faces were hidden, are never served.
-    pub(crate) fn faces_revision(&self) -> String {
-        match &self.config.hide_faces {
-            None => String::new(),
-            Some(settings) => format!(
-                "_faces_{}_{}{}",
-                settings.style.as_str(),
-                DETECTOR_VERSION,
-                if settings.check_first { "_checked" } else { "" }
-            ),
-        }
+    pub(crate) fn faces_revision_of(&self, path: &str) -> String {
+        faces_revision(self.hide_faces_of(path).as_ref())
+    }
+
+    pub(crate) fn faces_revision_in(&self, folder: &str) -> String {
+        faces_revision(self.hide_faces_in(folder).as_ref())
     }
 
     /// Originals show faces, so only owners can download them.
     pub(crate) fn limit_permissions(
         &self,
+        folder: &str,
         mut permissions: crate::permissions::RolePermissions,
     ) -> crate::permissions::RolePermissions {
-        if self.hides_faces() && !permissions.owner_access {
+        if self.hide_faces_in(folder).is_some() && !permissions.owner_access {
             permissions.can_download_original = false;
             permissions.can_download_gallery = false;
             permissions.can_download_raw = false;
@@ -269,7 +351,7 @@ impl Gallery {
     /// Call this before serving a cached file of an image. If the face checks
     /// have changed since the file was made, it deletes all files of the image.
     pub(crate) async fn apply_face_checks(&self, path: &str) -> Result<(), GalleryError> {
-        if !self.hides_faces() {
+        if !self.hides_faces(path) {
             return Ok(());
         }
         let known = self.face_checks_applied.read().await.get(path).cloned();
@@ -314,13 +396,14 @@ impl Gallery {
     }
 
     pub(crate) async fn remove_found_faces(&self, path: &str) {
-        if self.hides_faces() {
+        if self.hides_faces(path) {
             let _ = self.cache_storage.delete(&found_faces_file(path)).await;
         }
     }
 
     async fn with_loader<T: Send + 'static>(
         &self,
+        path: &str,
         work: impl FnOnce(ImageLoader, &Handle) -> Result<T, GalleryError> + Send + 'static,
     ) -> Result<T, GalleryError> {
         self.cache_storage.create_dir("").await?;
@@ -330,7 +413,7 @@ impl Gallery {
             .acquire_owned()
             .await
             .map_err(|e| GalleryError::ProcessingError(e.to_string()))?;
-        let loader = self.image_loader();
+        let loader = self.image_loader(path);
         let handle = Handle::current();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
@@ -340,9 +423,11 @@ impl Gallery {
     }
 
     pub async fn image_faces(&self, path: &str) -> Result<ImageFaces, GalleryError> {
-        let path = path.to_string();
-        self.with_loader(move |loader, handle| loader.describe(&path, handle))
-            .await
+        let owned_path = path.to_string();
+        self.with_loader(path, move |loader, handle| {
+            loader.describe(&owned_path, handle)
+        })
+        .await
     }
 
     /// Save which faces to hide in an image, or with None go back to the ones
@@ -388,11 +473,11 @@ impl Gallery {
 
     /// The image as it is, for owners who check faces. Never goes in the cache.
     pub async fn uncovered_jpeg(&self, path: &str) -> Result<Vec<u8>, GalleryError> {
-        let path = path.to_string();
+        let owned_path = path.to_string();
         let size = (self.config.large.width, self.config.large.height);
         let quality = self.config.jpeg_quality.unwrap_or(85);
-        self.with_loader(move |loader, handle| {
-            let mut image = LoadedImage::load_from_storage(&loader.source, &path, handle)?;
+        self.with_loader(path, move |loader, handle| {
+            let mut image = LoadedImage::load_from_storage(&loader.source, &owned_path, handle)?;
             image.jpeg_gain_map = None;
             image.resize(size.0, size.1)?;
             image.encode(OutputFormat::Jpeg, quality, 85.0)
@@ -412,7 +497,7 @@ impl Gallery {
     /// The image to send to the AI model: a cached medium one if there is one,
     /// or else the original. In a gallery that hides faces, always a covered one.
     pub(crate) async fn image_for_analysis(&self, path: &str) -> Result<Vec<u8>, GalleryError> {
-        if self.hides_faces() {
+        if self.hides_faces(path) {
             return Ok(self.covered_jpeg(path, "medium").await?.to_vec());
         }
         let filename = self.generate_cache_filename(path, "medium", "jpg", false);

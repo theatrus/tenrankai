@@ -441,11 +441,10 @@ pub struct CreateGalleryRequest {
     pub hide_faces: Option<Option<tenrankai_faces::HideFaces>>,
 }
 
-fn present_or_null<'de, D>(
-    deserializer: D,
-) -> Result<Option<Option<tenrankai_faces::HideFaces>>, D::Error>
+fn present_or_null<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
 {
     Option::deserialize(deserializer).map(Some)
 }
@@ -628,6 +627,8 @@ pub struct FolderListResponse {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FolderPermissionsResponse {
+    /// Null: as the folder above it, or the gallery
+    pub hide_faces: Option<crate::gallery::FolderHideFaces>,
     pub hidden: bool,
     #[serde(default)]
     pub hidden_images: Vec<String>,
@@ -647,6 +648,9 @@ pub struct FolderPermissionsResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateFolderPermissionsRequest {
+    /// Left out: keep the setting. Null: remove it.
+    #[serde(default, deserialize_with = "present_or_null")]
+    pub hide_faces: Option<Option<crate::gallery::FolderHideFaces>>,
     pub hidden: bool,
     /// Left out: they stay as they are
     #[serde(default)]

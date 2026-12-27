@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use tracing::debug;
 
 /// The folder that holds `path`, or "" for the gallery root.
-fn parent_folder(path: &str) -> &str {
+pub(crate) fn parent_folder(path: &str) -> &str {
     path.rfind('/').map_or("", |slash| &path[..slash])
 }
 
@@ -364,7 +364,7 @@ impl Gallery {
                     continue;
                 }
                 let is_video = tenrankai_video::is_video_path(&image);
-                if is_video && self.config.video.is_none() {
+                if self.leaves_out_video(&image) {
                     continue;
                 }
                 let show_date = !is_video || permissions.can_see_exact_dates;
@@ -616,7 +616,7 @@ impl Gallery {
         relative_path: &str,
         user: Option<&str>,
     ) -> Result<ImageInfo, GalleryError> {
-        if self.config.video.is_none() && tenrankai_video::is_video_path(relative_path) {
+        if self.leaves_out_video(relative_path) {
             return Err(GalleryError::NotFound(relative_path.to_string()));
         }
         // Security check - prevent path traversal attacks
@@ -1048,7 +1048,7 @@ impl Gallery {
             }
         }
 
-        resolve(config).map(|permissions| self.limit_permissions(permissions))
+        resolve(config).map(|permissions| self.limit_permissions(&folder, permissions))
     }
 
     /// Whether `permissions` keep this image from someone because it is hidden.
@@ -1136,9 +1136,7 @@ impl Gallery {
                 let count = cached
                     .images
                     .iter()
-                    .filter(|path| {
-                        self.config.video.is_some() || !tenrankai_video::is_video_path(path)
-                    })
+                    .filter(|path| !self.leaves_out_video(path))
                     .filter(|path| ready.is_none_or(|ready| ready.contains(*path)))
                     .count();
                 // Hidden folders are not in `subdirectories`.
@@ -1168,19 +1166,15 @@ impl Gallery {
         folder_path: &str,
     ) -> Option<super::CachedFolderMetadata> {
         let mut cached = self.folder_cache.get(folder_path).await?;
-        if self.config.video.is_none() {
-            // Also guard callers against a cache written by a retired worker
-            // during reload, before the full discovery refresh completes.
-            cached
-                .images
-                .retain(|path| !tenrankai_video::is_video_path(path));
-            cached
-                .image_groups
-                .retain(|group| !tenrankai_video::is_video_path(&group.primary_path));
-            cached
-                .preview_items
-                .retain(|preview| !tenrankai_video::is_video_path(&preview.path));
-        }
+        // Also guard callers against a cache written by a retired worker
+        // during reload, before the full discovery refresh completes.
+        cached.images.retain(|path| !self.leaves_out_video(path));
+        cached
+            .image_groups
+            .retain(|group| !self.leaves_out_video(&group.primary_path));
+        cached
+            .preview_items
+            .retain(|preview| !self.leaves_out_video(&preview.path));
         Some(cached)
     }
 

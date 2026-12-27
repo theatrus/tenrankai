@@ -1373,6 +1373,7 @@ async fn test_changing_a_folder_keeps_its_other_settings() {
     const FOLDER: &str = r#"+++
 hidden = false
 astro = true
+hide_faces = { style = "mosaic", check_first = false }
 hidden_images = ["test_001.jpg", "test_002.jpg"]
 sort_order = "filename"
 
@@ -1453,6 +1454,8 @@ roles = ["guest"]
         let saved = std::fs::read_to_string(&file).unwrap();
         for setting in [
             "astro = true",
+            "hide_faces",
+            "mosaic",
             "test_001.jpg",
             "sort_order = \"filename\"",
             "roles.guest]",
