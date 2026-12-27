@@ -63,7 +63,7 @@ max_per_folder = 3
 # in the source directory.
 # find_duplicates = true
 
-# Optional: let people search the gallery, at /gallery/_search?q=red+boat. It
+# Optional: let people search the gallery, with a search box on its pages. It
 # finds images by tag, AI keyword, caption, folder title and, with
 # image_indexing = "filename", file name. People only find what they may see.
 # search = true

@@ -1,5 +1,5 @@
 use super::{Gallery, GalleryError, GalleryItem, ImageInfo};
-use crate::metadata_storage::{WordMatch, has_word};
+use crate::metadata_storage::{WordMatch, has_word, normalize_text};
 use pulldown_cmark::{Parser, html};
 use std::path::Path as StdPath;
 use std::time::SystemTime;
@@ -378,7 +378,7 @@ impl Gallery {
             }
             // The gallery's own title would match every image.
             if !folder.is_empty() {
-                titles.insert(folder.clone(), title.to_lowercase());
+                titles.insert(folder.clone(), normalize_text(&title));
             }
             let folder_titles: std::sync::Arc<str> = parents
                 .iter()
@@ -492,13 +492,12 @@ impl Gallery {
         images.retain(|image| {
             let shared = found.get(&image.metadata_path());
             let own = found.get(&image.path);
-            let filename = if show_filenames {
+            let filename = normalize_text(if show_filenames {
                 let name = image.path.rsplit('/').next().unwrap_or_default();
                 name.rsplit_once('.').map_or(name, |(stem, _)| stem)
             } else {
                 ""
-            }
-            .to_lowercase();
+            });
             words.iter().enumerate().all(|(i, word)| {
                 shared.is_some_and(|m| {
                     m[i].tag && image.places.tag || m[i].keyword && image.places.keyword
