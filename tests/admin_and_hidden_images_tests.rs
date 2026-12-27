@@ -1695,3 +1695,153 @@ async fn test_all_files_of_a_hidden_image_are_hidden() {
         assert_eq!(server.get(&url).await.status_code(), expected, "{url}");
     }
 }
+
+// ============================================================================
+// Search
+// ============================================================================
+
+#[tokio::test]
+async fn test_search_only_counts_what_the_visitor_may_see() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    // Visitors see neither tags nor AI keywords in the root, and tags in "tagged".
+    config.galleries.as_mut().unwrap()[0].search = true;
+    let photos_dir =
+        std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+    create_tagged_images(
+        &photos_dir,
+        &[
+            ("plain.jpg", "\"anna\""),
+            ("tagged/pier.jpg", "\"anna\", \"boats\""),
+            ("tagged/hidden.jpg", "\"boats\""),
+            ("tagged/deep/sail.jpg", ""),
+            ("private/vault.jpg", "\"boats\""),
+            ("private/open/shelf.jpg", ""),
+        ],
+    );
+    std::fs::write(photos_dir.join("plain.md"), "# A Boat\n\nIn the harbor").unwrap();
+    let folder = |hidden: &str, title: &str| {
+        format!(
+            r#"+++
+{hidden}
+[permissions]
+public_role = "tags"
+
+[permissions.roles.tags]
+name = "tags"
+
+[permissions.roles.tags.permissions]
+can_view = true
+can_see_tags = true
++++
+{title}
+"#
+        )
+    };
+    for (path, text) in [
+        ("_folder.md", "# Everything".to_string()),
+        (
+            "tagged/_folder.md",
+            folder("hidden_images = [\"hidden.jpg\"]", "# Summer Trip"),
+        ),
+        ("private/open/_folder.md", folder("", "# Shelves")),
+        (
+            "private/_folder.md",
+            "+++\n[permissions]\npublic_role = \"none\"\n+++\n# Secret".to_string(),
+        ),
+    ] {
+        std::fs::write(photos_dir.join(path), text).unwrap();
+    }
+    std::fs::write(
+        photos_dir.join("tagged/deep/sail.toml"),
+        "ai_keywords = [\"boat\"]\n",
+    )
+    .unwrap();
+
+    let server = TestServer::new(create_app(config, None).await);
+    let names = ["plain", "pier", "hidden", "sail", "vault", "shelf"];
+    let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
+    let search = async |query: &str, admin: bool| {
+        let mut request = server.get("/gallery/_search").add_query_param("q", query);
+        if admin {
+            request = request.add_header(header::COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        }
+        let response = request.await;
+        assert_eq!(response.status_code(), StatusCode::OK, "{query}");
+        let html = response.text();
+        let found: Vec<_> = names
+            .into_iter()
+            .filter(|name| html.contains(&format!("{name}.jpg")))
+            .collect();
+        found
+    };
+
+    for (query, visitor, admin) in [
+        (
+            "boat",
+            vec!["plain", "pier"],
+            vec!["plain", "pier", "hidden", "sail", "vault"],
+        ),
+        // The tag that a visitor can't see doesn't count beside the caption.
+        ("boat anna", vec!["pier"], vec!["plain", "pier"]),
+        ("HARB", vec!["plain"], vec!["plain"]),
+        ("arbor", vec![], vec![]),
+        // Folder titles, also of the folders above
+        (
+            "summer",
+            vec!["pier", "sail"],
+            vec!["pier", "hidden", "sail"],
+        ),
+        ("trip pier", vec!["pier"], vec!["pier"]),
+        ("secret", vec![], vec!["vault", "shelf"]),
+        ("shelves", vec!["shelf"], vec!["shelf"]),
+        ("everything", vec![], vec![]),
+        ("jpg", vec![], vec![]),
+        ("  ,", vec![], vec![]),
+    ] {
+        assert_eq!(search(query, false).await, visitor, "{query}, visitor");
+        assert_eq!(search(query, true).await, admin, "{query}, admin");
+    }
+
+    let nasty = "</script><b>\"x\"";
+    let response = server
+        .get("/gallery/_search")
+        .add_query_param("q", nasty)
+        .await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    assert!(!response.text().contains("</script><b>"));
+}
+
+#[tokio::test]
+async fn test_search_leaves_out_filenames_that_are_not_shown() {
+    use tenrankai::config::ImageIndexingMode;
+
+    for (mode, shown) in [
+        (ImageIndexingMode::Filename, true),
+        (ImageIndexingMode::UniqueId, false),
+        (ImageIndexingMode::Sequence, false),
+    ] {
+        let temp_dir = TempDir::new().unwrap();
+        let mut config = create_admin_config_with_users(&temp_dir);
+        let gallery = &mut config.galleries.as_mut().unwrap()[0];
+        gallery.search = true;
+        gallery.image_indexing = mode;
+        let photos_dir = std::path::PathBuf::from(&gallery.source_directory);
+        create_tagged_images(&photos_dir, &[("birthday.jpg", "")]);
+        let server = TestServer::new(create_app(config, None).await);
+        let html = server.get("/gallery/_search?q=birth").await.text();
+        assert_eq!(!html.contains("Nothing found"), shown, "{mode:?}");
+    }
+}
+
+#[tokio::test]
+async fn test_search_is_off_by_default() {
+    let temp_dir = TempDir::new().unwrap();
+    let config = create_admin_config_with_users(&temp_dir);
+    let photos_dir =
+        std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+    create_tagged_images(&photos_dir, &[("boat.jpg", "")]);
+    let server = TestServer::new(create_app(config, None).await);
+    let response = server.get("/gallery/_search?q=boat").await;
+    assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+}

@@ -457,6 +457,7 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
       allow_video_embedding: gallerySettings.allow_video_embedding ?? true,
       find_duplicates: gallerySettings.find_duplicates ?? false,
       hide_faces: gallerySettings.hide_faces ?? null,
+      search: gallerySettings.search ?? false,
       enable_video: !!gallerySettings.video,
       video: gallerySettings.video,
       url_prefix: gallerySettings.url_prefix,
@@ -815,6 +816,20 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
                 </label>
               </div>
             )}
+          </div>
+
+          <div className="form-group" style={{ marginTop: '1rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={gallerySettings.search ?? false}
+                onChange={(e) => updateGallerySettings({ search: e.target.checked })}
+              />
+              <strong>Search</strong>
+            </label>
+            <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
+              Let people search for images by tag, AI keyword, caption, file name and folder. They only find what they may see.
+            </small>
           </div>
 
           {/* Watermark Settings Toggle */}

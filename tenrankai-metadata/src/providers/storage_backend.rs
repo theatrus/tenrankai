@@ -1,4 +1,4 @@
-use crate::{ImageUserMetadata, MetadataStorage, MetadataStorageError, TagMatch};
+use crate::{ImageUserMetadata, MetadataStorage, MetadataStorageError, TagMatch, WordMatch};
 use async_trait::async_trait;
 use futures::StreamExt;
 use lru::LruCache;
@@ -37,26 +37,47 @@ pub struct StorageMetadataBackend {
     tag_index: tokio::sync::Mutex<TagIndex>,
 }
 
-/// The tags and AI keywords in every .toml sidecar, by sidecar path. A refresh only reads the
-/// sidecars that changed since the last one.
+/// When a file was last changed and its size, if the storage knows
+type Version = Option<(SystemTime, u64)>;
+
+/// The tags and AI keywords in every .toml sidecar and, once there was a search, the captions in
+/// every .md sidecar, by sidecar path. A refresh only reads the sidecars that changed since the
+/// last one.
 #[derive(Default)]
 struct TagIndex {
     refreshed_at: Option<Instant>,
     sidecars: HashMap<String, TaggedSidecar>,
+    has_captions: bool,
+    captions: HashMap<String, Caption>,
+}
+
+struct Caption {
+    version: Version,
+    /// Title and description, in lower case
+    text: String,
+}
+
+impl Caption {
+    fn new(version: Version, title: Option<&str>, description: Option<&str>) -> Self {
+        Self {
+            version,
+            text: crate::caption_text(title, description),
+        }
+    }
+}
+
+fn is_caption_file(path: &str) -> bool {
+    path.ends_with(".md") && path.rsplit('/').next() != Some("_folder.md")
 }
 
 struct TaggedSidecar {
-    version: Option<(SystemTime, u64)>,
+    version: Version,
     tags: Vec<String>,
     keywords: Vec<String>,
 }
 
 impl TaggedSidecar {
-    fn new(
-        version: Option<(SystemTime, u64)>,
-        tags: Vec<String>,
-        ai_keywords: Vec<String>,
-    ) -> Self {
+    fn new(version: Version, tags: Vec<String>, ai_keywords: Vec<String>) -> Self {
         Self {
             version,
             tags: crate::normalize_tags(tags),
@@ -154,10 +175,17 @@ impl StorageMetadataBackend {
         }
     }
 
-    async fn refresh_tag_index(&self, index: &mut TagIndex) -> Result<(), MetadataStorageError> {
-        if index.refreshed_at.is_some_and(|at| at.elapsed() < self.ttl) {
+    /// Bring the index up to date. The captions are only read for a search.
+    async fn refresh_tag_index(
+        &self,
+        index: &mut TagIndex,
+        with_captions: bool,
+    ) -> Result<(), MetadataStorageError> {
+        let has_all = index.has_captions || !with_captions;
+        if has_all && index.refreshed_at.is_some_and(|at| at.elapsed() < self.ttl) {
             return Ok(());
         }
+        let with_captions = with_captions || index.has_captions;
         let entries = self
             .storage
             .list_recursive("")
@@ -165,37 +193,71 @@ impl StorageMetadataBackend {
             .map_err(|e| MetadataStorageError::Io(std::io::Error::other(e.to_string())))?;
 
         let mut sidecars = HashMap::new();
-        let mut changed = Vec::new();
+        let mut captions = HashMap::new();
+        let mut changed_sidecars = Vec::new();
+        let mut changed_captions = Vec::new();
         for entry in entries {
-            if entry.is_dir || !entry.path.ends_with(".toml") {
+            if entry.is_dir {
                 continue;
             }
             let version = entry
                 .metadata
                 .and_then(|m| m.last_modified.map(|modified| (modified, m.size)));
-            match index.sidecars.remove(&entry.path) {
-                Some(known) if version.is_some() && known.version == version => {
-                    sidecars.insert(entry.path, known);
+            let unchanged = |known: Version| version.is_some() && known == version;
+            if entry.path.ends_with(".toml") {
+                match index.sidecars.remove(&entry.path) {
+                    Some(known) if unchanged(known.version) => {
+                        sidecars.insert(entry.path, known);
+                    }
+                    _ => changed_sidecars.push((entry.path, version)),
                 }
-                _ => changed.push((entry.path, version)),
+            } else if with_captions && is_caption_file(&entry.path) {
+                match index.captions.remove(&entry.path) {
+                    Some(known) if unchanged(known.version) => {
+                        captions.insert(entry.path, known);
+                    }
+                    _ => changed_captions.push((entry.path, version)),
+                }
             }
         }
 
-        let read: Vec<_> = futures::stream::iter(changed)
-            .map(|(path, version)| async move {
-                let content = self.storage.read_to_string(&path).await.ok()?;
-                let data = toml_edit::de::from_str::<TomlMetadata>(&content).unwrap_or_default();
-                let sidecar = TaggedSidecar::new(version, data.tags, data.ai_keywords);
-                Some((path, sidecar))
+        sidecars.extend(
+            self.read_changed(changed_sidecars, |version, content| {
+                let data = toml_edit::de::from_str::<TomlMetadata>(content).unwrap_or_default();
+                TaggedSidecar::new(version, data.tags, data.ai_keywords)
             })
-            .buffer_unordered(TAG_INDEX_CONCURRENT_READS)
-            .collect()
-            .await;
-        sidecars.extend(read.into_iter().flatten());
+            .await,
+        );
+        captions.extend(
+            self.read_changed(changed_captions, |version, content| {
+                let (front, body) = Self::parse_md_content(content).unwrap_or_default();
+                Caption::new(version, front.title.as_deref(), Some(&body))
+            })
+            .await,
+        );
 
         index.sidecars = sidecars;
+        index.captions = captions;
+        index.has_captions = with_captions;
         index.refreshed_at = Some(Instant::now());
         Ok(())
+    }
+
+    async fn read_changed<T>(
+        &self,
+        changed: Vec<(String, Version)>,
+        parse: impl Fn(Version, &str) -> T,
+    ) -> Vec<(String, T)> {
+        let parse = &parse;
+        futures::stream::iter(changed)
+            .map(|(path, version)| async move {
+                let content = self.storage.read_to_string(&path).await.ok()?;
+                Some((path, parse(version, &content)))
+            })
+            .buffer_unordered(TAG_INDEX_CONCURRENT_READS)
+            .filter_map(futures::future::ready)
+            .collect()
+            .await
     }
 
     /// Check if a cache entry is still valid (not expired)
@@ -586,10 +648,16 @@ impl MetadataStorage for StorageMetadataBackend {
         self.write_md_file(relative_path, &frontmatter, description.as_deref())
             .await?;
         self.write_toml_file(relative_path, &toml_data).await?;
-        self.tag_index.lock().await.sidecars.insert(
+        let caption = Caption::new(None, metadata.title.as_deref(), description.as_deref());
+        let mut index = self.tag_index.lock().await;
+        index.sidecars.insert(
             Self::get_toml_path(relative_path),
             TaggedSidecar::new(None, metadata.tags.clone(), metadata.ai_keywords.clone()),
         );
+        index
+            .captions
+            .insert(Self::get_md_paths(relative_path).1, caption);
+        drop(index);
 
         // Update cache (write-through)
         if let Ok(mut cache) = self.cache.lock() {
@@ -652,7 +720,11 @@ impl MetadataStorage for StorageMetadataBackend {
         let _ = self.storage.delete(&toml_path).await;
         let _ = self.storage.delete(&full_ext_path).await;
         let _ = self.storage.delete(&simple_path).await;
-        self.tag_index.lock().await.sidecars.remove(&toml_path);
+        let mut index = self.tag_index.lock().await;
+        index.sidecars.remove(&toml_path);
+        index.captions.remove(&full_ext_path);
+        index.captions.remove(&simple_path);
+        drop(index);
 
         // Invalidate cache
         self.invalidate(relative_path);
@@ -667,7 +739,7 @@ impl MetadataStorage for StorageMetadataBackend {
     ) -> Result<HashMap<String, TagMatch>, MetadataStorageError> {
         let tag = crate::normalize_tag(tag);
         let mut index = self.tag_index.lock().await;
-        self.refresh_tag_index(&mut index).await?;
+        self.refresh_tag_index(&mut index, false).await?;
         Ok(relative_paths
             .into_iter()
             .filter_map(|path| {
@@ -677,6 +749,33 @@ impl MetadataStorage for StorageMetadataBackend {
                     keyword: sidecar.keywords.contains(&tag),
                 };
                 tag_match.any().then_some((path, tag_match))
+            })
+            .collect())
+    }
+
+    async fn find_words(
+        &self,
+        starts: &[String],
+        relative_paths: Vec<String>,
+    ) -> Result<HashMap<String, Vec<WordMatch>>, MetadataStorageError> {
+        let mut index = self.tag_index.lock().await;
+        self.refresh_tag_index(&mut index, true).await?;
+        Ok(relative_paths
+            .into_iter()
+            .filter_map(|path| {
+                let (full_ext_path, simple_path) = Self::get_md_paths(&path);
+                let caption = index
+                    .captions
+                    .get(&full_ext_path)
+                    .or_else(|| index.captions.get(&simple_path));
+                let sidecar = index.sidecars.get(&Self::get_toml_path(&path));
+                let matches = crate::match_words(
+                    starts,
+                    sidecar.map_or(&[], |s| &s.tags),
+                    sidecar.map_or(&[], |s| &s.keywords),
+                    caption.map_or("", |c| &c.text),
+                );
+                matches.iter().any(|m| m.any()).then_some((path, matches))
             })
             .collect())
     }
@@ -843,6 +942,64 @@ mod tests {
         std::fs::write(directory.path().join("a.toml"), "face_checks = [").unwrap();
         assert!(backend.load_face_checks("a.jpg").await.is_err());
         assert!(backend.save_face_checks("a.jpg", vec![]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn word_search_follows_captions_and_keeps_places_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = StorageMetadataBackend::with_options(create_test_storage(dir.path()), 10, 0);
+        let mut saved = ImageUserMetadata::new();
+        saved.title = Some("Two Boats".into());
+        saved.tags = vec!["black & white".into()];
+        saved.ai_keywords = vec!["boat".into()];
+        backend.save("saved.jpg", &saved).await.unwrap();
+        let read = dir.path().join("read.jpg.md");
+        std::fs::write(&read, "+++\nlocation = \"Hidden\"\n+++\n\nAt the *Harbor*").unwrap();
+        std::fs::write(dir.path().join("_folder.md"), "# Harbor").unwrap();
+        let find = async |text| {
+            let paths = vec!["saved.jpg".to_string(), "read.jpg".to_string()];
+            backend
+                .find_words(&crate::words(text), paths)
+                .await
+                .unwrap()
+        };
+        let places = |tag, keyword, caption| WordMatch {
+            tag,
+            keyword,
+            caption,
+        };
+
+        let found = find("BOAT whit").await;
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found["saved.jpg"],
+            [places(false, true, true), places(true, false, false)]
+        );
+        assert_eq!(find("harb").await["read.jpg"], [places(false, false, true)]);
+        assert!(find("hidden").await.is_empty());
+
+        std::fs::write(&read, "At the lighthouse").unwrap();
+        assert!(find("harbor").await.is_empty());
+        assert_eq!(find("lighthouse").await.len(), 1);
+        backend.delete("saved.jpg").await.unwrap();
+        assert!(find("boat").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_search_after_a_tag_page_reads_the_captions_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = StorageMetadataBackend::new(create_test_storage(dir.path()));
+        std::fs::write(dir.path().join("a.md"), "A boat").unwrap();
+        let paths = vec!["a.jpg".to_string()];
+        assert!(
+            backend
+                .find_tag("boat", paths.clone())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let found = backend.find_words(&crate::words("boat"), paths).await;
+        assert_eq!(found.unwrap().len(), 1);
     }
 
     #[tokio::test]

@@ -233,6 +233,9 @@ pub struct GallerySystemConfig {
     /// Hide faces in every image of this gallery
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_faces: Option<tenrankai_faces::HideFaces>,
+    /// Let people search the images in the gallery (default: false)
+    #[serde(default)]
+    pub search: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

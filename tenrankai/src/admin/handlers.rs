@@ -1151,6 +1151,7 @@ pub async fn list_site_galleries(
             let mut info = SiteGalleryInfo {
                 allow_video_embedding: config.allow_video_embedding,
                 find_duplicates: config.find_duplicates,
+                search: config.search,
                 video: config.video.clone(),
                 name,
                 url_prefix: config.url_prefix,
@@ -1200,6 +1201,7 @@ pub async fn get_site_gallery(
     let mut info = SiteGalleryInfo {
         allow_video_embedding: config.allow_video_embedding,
         find_duplicates: config.find_duplicates,
+        search: config.search,
         video: config.video.clone(),
         name,
         url_prefix: config.url_prefix,
@@ -1440,6 +1442,7 @@ async fn save_gallery_config(
             max_columns: request.max_columns.or(existing.max_columns),
             find_duplicates: request.find_duplicates.unwrap_or(existing.find_duplicates),
             hide_faces: request.hide_faces.clone().unwrap_or(existing.hide_faces),
+            search: request.search.unwrap_or(existing.search),
         }
     } else if let Some(proto) = prototype_config {
         // New gallery - use prototype config as template
@@ -1482,6 +1485,7 @@ async fn save_gallery_config(
             max_columns: request.max_columns,
             find_duplicates: request.find_duplicates.unwrap_or(proto.find_duplicates),
             hide_faces: request.hide_faces.clone().unwrap_or(proto.hide_faces),
+            search: request.search.unwrap_or(proto.search),
         }
     } else {
         // New gallery - use hardcoded defaults (no prototype available)
@@ -1529,6 +1533,7 @@ async fn save_gallery_config(
             max_columns: request.max_columns,
             find_duplicates: request.find_duplicates.unwrap_or(false),
             hide_faces: request.hide_faces.clone().flatten(),
+            search: request.search.unwrap_or(false),
         }
     };
 
@@ -1546,6 +1551,7 @@ async fn save_gallery_config(
     let mut info = SiteGalleryInfo {
         allow_video_embedding: stored_config.allow_video_embedding,
         find_duplicates: stored_config.find_duplicates,
+        search: stored_config.search,
         video: stored_config.video.clone(),
         name: name.to_string(),
         url_prefix: request.url_prefix,
