@@ -256,6 +256,19 @@ impl Gallery {
         Ok(None)
     }
 
+    /// Whether two paths lead to one file, because one of them is a link
+    async fn is_same_file(&self, a: &str, b: &str) -> Result<bool, ChoiceError> {
+        if self.source_path.as_os_str().is_empty() {
+            return Ok(false);
+        }
+        let resolve = async |path: &str| {
+            tokio::fs::canonicalize(self.source_path.join(path))
+                .await
+                .map_err(|e| ChoiceError::Failed(format!("Failed to look for {path}: {e}")))
+        };
+        Ok(resolve(a).await? == resolve(b).await?)
+    }
+
     /// Delete images that look like `keep`, after moving their captions,
     /// tags and comments to it if `move_details` is set. If anything can't be
     /// moved, nothing is deleted.
@@ -278,6 +291,11 @@ impl Gallery {
             return Err(refused(format!("{keep} is gone, so nothing is deleted")));
         }
         for path in delete {
+            if self.is_same_file(keep, path).await? {
+                return Err(refused(format!(
+                    "{path} can't be deleted here: it is the same file as {keep}, through a link"
+                )));
+            }
             if let Some(reason) = self.belongs_to_other_files(path).await? {
                 return Err(refused(format!("{path} can't be deleted here: {reason}")));
             }
@@ -620,5 +638,30 @@ mod tests {
         gallery.delete_sidecars("b/one.png").await;
         assert!(source.path().join("b/one.toml").exists());
         assert!(!source.path().join("b/one.png.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn never_deletes_the_file_behind_a_link() {
+        let source = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        write(source.path(), "a/one.jpg", &photo(1, 640, 480));
+        write(source.path(), "best/other.jpg", &photo(2, 640, 480));
+        std::os::unix::fs::symlink("../a/one.jpg", source.path().join("best/one.jpg")).unwrap();
+        let gallery = gallery(source.path(), cache.path()).await;
+        assert_eq!(scan(&gallery).await, [["a/one.jpg", "best/one.jpg"]]);
+
+        let refusal = message(
+            gallery
+                .delete_duplicates(
+                    &"best/one.jpg".to_string(),
+                    &paths(&["a/one.jpg"]),
+                    true,
+                    "ed",
+                )
+                .await,
+        );
+        assert!(refusal.contains("same file"), "{refusal}");
+        assert!(source.path().join("best/one.jpg").exists());
     }
 }
