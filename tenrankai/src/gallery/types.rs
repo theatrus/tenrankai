@@ -310,6 +310,10 @@ pub(crate) struct CacheMetadata {
     pub purge_transformed_derivatives: bool,
 }
 
+/// Modification times of an image, its XMP sidecar and its two possible
+/// markdown sidecars. None for a file that isn't there.
+pub(crate) type SourceTimes = [Option<SystemTime>; 4];
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ImageMetadata {
     pub dimensions: (u32, u32),
@@ -324,10 +328,10 @@ pub(crate) struct ImageMetadata {
     pub transformed: bool,
     #[serde(default)]
     pub jpeg_gain_map: Option<bool>,
-    /// When the image or one of its sidecars last changed, as the rescan
-    /// that read them saw it. None until a rescan has read the image.
+    /// The modification times of the image and its sidecars, as the rescan
+    /// that read them saw them. None until a rescan has read the image.
     #[serde(default)]
-    pub sources_changed: Option<SystemTime>,
+    pub source_times: Option<SourceTimes>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

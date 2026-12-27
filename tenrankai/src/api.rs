@@ -2725,7 +2725,7 @@ roles = ["viewer"]
                         preview_ready: true,
                         transformed: false,
                         jpeg_gain_map: None,
-                        sources_changed: None,
+                        source_times: None,
                     },
                 )
                 .await;
@@ -2804,7 +2804,7 @@ roles = ["viewer"]
                         preview_ready: true,
                         transformed: false,
                         jpeg_gain_map: None,
-                        sources_changed: None,
+                        source_times: None,
                     },
                 )
                 .await;

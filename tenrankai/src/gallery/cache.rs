@@ -1594,7 +1594,7 @@ mod tests {
                     preview_ready: false,
                     transformed: false,
                     jpeg_gain_map: None,
-                    sources_changed: None,
+                    source_times: None,
                 },
             )
             .await;
@@ -1860,7 +1860,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
-            sources_changed: None,
+            source_times: None,
         };
 
         {
@@ -1923,7 +1923,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
-            sources_changed: None,
+            source_times: None,
         };
 
         {
@@ -2041,6 +2041,23 @@ Hidden folder
         write("photo.png", 10);
         assert!(reads_again().await, "the photo changed");
         assert!(!reads_again().await, "nothing changed since then");
+        // Synced files keep their own time, which can be earlier than that of
+        // the version, or of the sidecar, that a rescan has already read.
+        write("photo.png", 800);
+        assert!(
+            reads_again().await,
+            "the photo was replaced by an older one"
+        );
+        write("photo.png", 600);
+        assert!(reads_again().await, "a new photo, older than its caption");
+        write("photo.xmp", 700);
+        assert!(
+            reads_again().await,
+            "a sidecar arrived, older than the caption"
+        );
+        std::fs::remove_file(source_dir.join("photo.xmp")).unwrap();
+        assert!(reads_again().await, "a sidecar was deleted");
+        assert!(!reads_again().await, "nothing changed in the end");
     }
 
     #[tokio::test]
@@ -2087,7 +2104,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
-            sources_changed: None,
+            source_times: None,
         };
 
         {
@@ -2189,7 +2206,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
-            sources_changed: None,
+            source_times: None,
         };
         gallery
             .image_cache
@@ -2288,7 +2305,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
-            sources_changed: None,
+            source_times: None,
         };
         gallery
             .image_cache
@@ -2445,7 +2462,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
-            sources_changed: None,
+            source_times: None,
         };
         gallery
             .image_cache

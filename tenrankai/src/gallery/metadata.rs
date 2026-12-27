@@ -1,7 +1,7 @@
 use super::indexing::ImageIndexer;
 use super::metadata_sources::{merge_metadata_sources, read_xmp_metadata_from_storage};
 use super::path_utils::{FileExtension, SidecarPaths};
-use super::{CameraInfo, Gallery, ImageMetadata, LocationInfo};
+use super::{CameraInfo, Gallery, ImageMetadata, LocationInfo, SourceTimes};
 use crate::storage::header_sizes;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use futures::stream::{self, StreamExt};
@@ -859,7 +859,7 @@ impl Gallery {
             // Insert all results into cache
             for (path, metadata_opt) in results {
                 if let Some(mut metadata) = metadata_opt {
-                    metadata.sources_changed = sources_changed(&path, &file_mtimes);
+                    metadata.source_times = Some(source_times(&path, &file_mtimes));
                     self.insert_metadata_with_tracking(path, metadata).await;
                     refreshed_count += 1;
                 }
@@ -1372,26 +1372,24 @@ impl Gallery {
         let cache = self.image_cache.read_all().await;
         let cached = cache.get(relative_path);
 
-        let cached_mtime = match cached {
-            None => {
-                // No cached metadata, need to extract
-                return true;
-            }
-            Some(cached_metadata) => {
-                if cached_metadata.jpeg_gain_map.is_none()
-                    && FileExtension::from_path(relative_path).is_some_and(|ext| ext.is_jpeg())
-                {
-                    return true;
-                }
-                // Without `sources_changed`, the entry isn't from a rescan, or
-                // is from before the field existed.
-                cached_metadata
-                    .sources_changed
-                    .or(cached_metadata.modification_date)
-            }
+        let Some(cached) = cached else {
+            // No cached metadata, need to extract
+            return true;
         };
+        if cached.jpeg_gain_map.is_none()
+            && FileExtension::from_path(relative_path).is_some_and(|ext| ext.is_jpeg())
+        {
+            return true;
+        }
 
-        sources_changed(relative_path, file_mtimes) > cached_mtime
+        let current = source_times(relative_path, file_mtimes);
+        match cached.source_times {
+            // Any difference counts, not only a later time: sync tools keep a
+            // file's own time, so a new version can be older than the rescan.
+            Some(seen) => current != seen,
+            // Not from a rescan, or from before the field existed.
+            None => current.into_iter().max().flatten() > cached.modification_date,
+        }
     }
 
     /// Extract image metadata using storage abstraction.
@@ -1483,7 +1481,7 @@ impl Gallery {
             preview_ready: false,
             transformed,
             jpeg_gain_map,
-            sources_changed: None,
+            source_times: None,
         })
     }
 
@@ -1639,17 +1637,18 @@ impl Gallery {
     }
 }
 
-/// The latest modification time of an image and its sidecars.
-fn sources_changed(
+fn source_times(
     relative_path: &str,
     file_mtimes: &std::collections::HashMap<String, SystemTime>,
-) -> Option<SystemTime> {
+) -> SourceTimes {
     let sidecars = SidecarPaths::for_image(relative_path);
-    std::iter::once(relative_path)
-        .chain(std::iter::once(sidecars.xmp.as_str()))
-        .chain(sidecars.markdown_paths())
-        .filter_map(|path| file_mtimes.get(path).copied())
-        .max()
+    [
+        relative_path,
+        &sidecars.xmp,
+        &sidecars.markdown_full,
+        &sidecars.markdown_replaced,
+    ]
+    .map(|path| file_mtimes.get(path).copied())
 }
 
 #[cfg(test)]
