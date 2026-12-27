@@ -27,6 +27,7 @@ lru.workspace = true
 
 # Utilities
 uuid.workspace = true
+unicode-normalization.workspace = true
 
 # Error handling and logging
 thiserror.workspace = true

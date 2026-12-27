@@ -196,6 +196,7 @@ pub async fn gallery_handler_for_named(
         "gallery_name": gallery_name,
         "gallery_url": gallery_config.url_prefix,
         "gallery_path": path,
+        "search_enabled": gallery_config.search,
         "breadcrumbs": breadcrumbs,
         "images": images,
         "items": items,
@@ -339,6 +340,7 @@ pub async fn tag_handler_for_named(
 
     let found = FoundImages {
         title: tag.clone(),
+        description: None,
         images,
         tag: Some(tag),
         search: None,
@@ -354,6 +356,10 @@ pub struct SearchQuery {
 
 /// Longer searches are cut off here, because each word takes time.
 const MAX_SEARCH_CHARS: usize = 200;
+
+/// Visitors can search without logging in, and a short search can find every
+/// image of a large gallery.
+const MAX_FOUND_IMAGES: usize = 500;
 
 /// The page with all images that a search finds
 #[axum::debug_handler(state = crate::AppState)]
@@ -375,19 +381,27 @@ pub async fn search_handler_for_named(
     }
 
     let search: String = query.q.trim().chars().take(MAX_SEARCH_CHARS).collect();
-    let images = match gallery.search_images(&search, auth.username()).await {
+    let mut images = match gallery.search_images(&search, auth.username()).await {
         Ok(images) => images,
         Err(e) => {
             error!("Failed to search for '{}': {}", search, e);
             return ApiResponse::InternalServerError.into_response();
         }
     };
+    let description = (images.len() > MAX_FOUND_IMAGES).then(|| {
+        format!(
+            "The first {MAX_FOUND_IMAGES} of {} images. Add a word to find fewer.",
+            images.len()
+        )
+    });
+    images.truncate(MAX_FOUND_IMAGES);
     let found = FoundImages {
         title: if search.is_empty() {
             "Search".to_string()
         } else {
             format!("Search: {search}")
         },
+        description,
         images,
         tag: None,
         search: Some(search),
@@ -398,6 +412,8 @@ pub async fn search_handler_for_named(
 /// Images from all over the gallery, for a page of their own
 struct FoundImages {
     title: String,
+    /// Plain text without anything that people typed
+    description: Option<String>,
     images: Vec<super::GalleryItem>,
     tag: Option<String>,
     search: Option<String>,
@@ -443,7 +459,7 @@ async fn render_found_images(
         directories: Vec::new(),
         images: images.clone(),
         folder_title: Some(found.title.clone()),
-        folder_description: None,
+        folder_description: found.description.clone(),
         folder_description_markdown: None,
         permissions: permissions.clone(),
         hidden_images: Vec::new(),
@@ -462,12 +478,13 @@ async fn render_found_images(
         "gallery_name": gallery_name,
         "gallery_url": config.url_prefix,
         "gallery_path": "",
+        "search_enabled": config.search,
         "breadcrumbs": breadcrumbs,
         "images": images.clone(),
         "items": images,
         "gallery_data_json": json_for_script(&data),
         "folder_title": title.clone(),
-        "folder_description": liquid::model::Value::Nil,
+        "folder_description": found.description,
         "folder_description_markdown": liquid::model::Value::Nil,
         "page_title": title,
         "meta_description": "",

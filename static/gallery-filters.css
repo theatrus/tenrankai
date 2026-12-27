@@ -27,6 +27,19 @@
     flex-shrink: 0;
 }
 
+.gallery-search input {
+    box-sizing: border-box;
+    width: 13rem;
+    max-width: 100%;
+    padding: 6px 12px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.9rem;
+}
+
 #gallery-filter-mount {
     flex-shrink: 0;
 }
@@ -128,6 +141,16 @@
         justify-content: space-between;
         padding-left: var(--spacing-md);
         padding-right: var(--spacing-md);
+    }
+
+    .gallery-search,
+    .gallery-search input {
+        width: 100%;
+    }
+
+    /* Smaller text makes phones zoom in on the page when typing */
+    .gallery-search input {
+        font-size: 1rem;
     }
 
     #gallery-filter-mount {

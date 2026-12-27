@@ -47,6 +47,12 @@
 
             <div id="gallery-share-mount" style="display: inline-block;"></div>
 
+            {% if search_enabled %}
+                <form class="gallery-search" action="{{ gallery_url }}/_search" role="search">
+                    <input type="search" name="q" value="{% if search %}{{ search }}{% endif %}" maxlength="200" placeholder="Search" aria-label="Search this gallery" required>
+                </form>
+            {% endif %}
+
             {% if permissions.can_download_gallery %}
                 <a href="{{ gallery_url }}/_download{% if gallery_path != '' %}/{{ gallery_path }}{% endif %}" class="btn btn-secondary" title="Download all images as ZIP">
                     Download

@@ -11,8 +11,16 @@ pub use types::{
 use async_trait::async_trait;
 use std::collections::{HashMap, HashSet};
 
+/// Text in lower case, with each accented letter as one character (NFC).
+/// macOS often stores "ü" in filenames as "u" and a separate mark.
+pub fn normalize_text(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+
+    text.to_lowercase().nfc().collect()
+}
+
 pub fn normalize_tag(tag: &str) -> String {
-    tag.trim().to_lowercase()
+    normalize_text(tag.trim())
 }
 
 pub fn normalize_tags(tags: Vec<String>) -> Vec<String> {
@@ -37,18 +45,19 @@ impl TagMatch {
     }
 }
 
-/// The words in a text, in lower case
+/// The words in a text, as in [`normalize_text`]
 pub fn words(text: &str) -> Vec<String> {
-    text.to_lowercase()
+    normalize_text(text)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(String::from)
         .collect()
 }
 
-/// Whether a text in lower case has a word that starts with `start`
-pub fn has_word(lower_case: &str, start: &str) -> bool {
-    lower_case
+/// Whether a text has a word that starts with `start`. Both must come from
+/// [`normalize_text`].
+pub fn has_word(normalized: &str, start: &str) -> bool {
+    normalized
         .split(|c: char| !c.is_alphanumeric())
         .any(|word| word.starts_with(start))
 }
@@ -69,14 +78,13 @@ impl WordMatch {
     }
 }
 
-/// Title and description in lower case, for [`has_word`]
+/// Title and description, for [`has_word`]
 fn caption_text(title: Option<&str>, description: Option<&str>) -> String {
-    format!(
+    normalize_text(&format!(
         "{}\n{}",
         title.unwrap_or_default(),
         description.unwrap_or_default()
-    )
-    .to_lowercase()
+    ))
 }
 
 fn match_words(
@@ -184,8 +192,8 @@ pub trait MetadataStorage: Send + Sync {
     }
 
     /// Where these images have words that start with one of `starts`, which
-    /// are in lower case (see [`words`]). An image has one match for each of
-    /// them, in the same order. Images without any are left out.
+    /// come from [`words`]. An image has one match for each of them, in the
+    /// same order. Images without any are left out.
     async fn find_words(
         &self,
         starts: &[String],
@@ -238,5 +246,8 @@ mod tests {
         assert!(words("?!").is_empty());
         assert!(has_word("two boats", "boat"));
         assert!(!has_word("a steamboat", "boat"));
+        assert_eq!(words("Zu\u{308}rich"), ["zürich"]);
+        assert!(has_word(&caption_text(Some("ZU\u{308}RICH"), None), "zür"));
+        assert_eq!(normalize_tag(" Zu\u{308}rich "), "zürich");
     }
 }
