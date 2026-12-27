@@ -1,7 +1,8 @@
 // Gallery module - Main entry point
 mod cache;
 mod core;
-mod duplicates;
+pub(crate) mod duplicate_choices;
+pub(crate) mod duplicates;
 mod error;
 pub mod grouping;
 mod handlers;
@@ -88,6 +89,8 @@ pub struct Gallery {
     pub(crate) fingerprints: PersistentCache<duplicates::Fingerprint>,
     /// Held while fingerprints are being made
     pub(crate) fingerprints_running: Mutex<()>,
+    /// Held while an owner's choice about duplicates is carried out
+    pub(crate) duplicates_lock: Mutex<()>,
     pub(crate) video_records: RwLock<std::collections::HashMap<String, video::VideoRecord>>,
     pub(crate) video_wakeup: tokio::sync::Notify,
     pub(crate) video_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -136,6 +139,7 @@ impl Gallery {
         Self {
             fingerprints: PersistentCache::new("fingerprints.json"),
             fingerprints_running: Mutex::new(()),
+            duplicates_lock: Mutex::new(()),
             video_records: RwLock::new(std::collections::HashMap::new()),
             video_wakeup: tokio::sync::Notify::new(),
             video_task: Mutex::new(None),

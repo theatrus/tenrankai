@@ -455,6 +455,7 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
     const request: CreateGalleryRequest = {
       name: gallerySettings.name,
       allow_video_embedding: gallerySettings.allow_video_embedding ?? true,
+      find_duplicates: gallerySettings.find_duplicates ?? false,
       enable_video: !!gallerySettings.video,
       video: gallerySettings.video,
       url_prefix: gallerySettings.url_prefix,
@@ -745,6 +746,25 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
             <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
               Generate tile-based deep zoom for high-resolution image viewing
             </small>
+          </div>
+
+          <div className="form-group" style={{ marginTop: '1rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={gallerySettings.find_duplicates ?? false}
+                onChange={(e) => updateGallerySettings({ find_duplicates: e.target.checked })}
+              />
+              <strong>Look for duplicates</strong>
+            </label>
+            <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
+              Find images that are in the gallery more than once. Nothing is deleted until you choose to.
+            </small>
+            {siteGalleryData?.find_duplicates && (
+              <Link to={`/galleries/${name}/duplicates`} className="btn btn-secondary" style={{ marginTop: '0.5rem' }}>
+                Show duplicates
+              </Link>
+            )}
           </div>
 
           {/* Watermark Settings Toggle */}

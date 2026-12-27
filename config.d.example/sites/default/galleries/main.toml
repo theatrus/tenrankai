@@ -56,9 +56,11 @@ max_per_folder = 3
 # cache_refresh_interval_minutes = 60
 
 # Optional: look for images that are in the gallery more than once, exact copies
-# and the same photo in another size or with other edits. This makes a small
-# fingerprint of each image from its thumbnail, which the first time takes a
-# while and reads the images that have no thumbnail yet.
+# and the same photo in another size or with other edits. Owners go through them
+# in the admin area. This makes a small fingerprint of each image from its
+# thumbnail, which the first time takes a while and reads the images that have
+# no thumbnail yet. The groups that owners keep are listed in _duplicates.toml
+# in the source directory.
 # find_duplicates = true
 
 # Optional: New image threshold (days since modification)

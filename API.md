@@ -498,6 +498,38 @@ The admin API requires authentication and admin privileges.
 
 **Authentication**: Required (admin)
 
+### Duplicates
+
+Images that look alike, in a gallery with `find_duplicates = true`. All three need an admin.
+
+**Endpoint**: `GET /_admin/api/galleries/{gallery}/duplicates?limit=20`
+
+Returns `enabled`, `looking` (still going through the images), the `total` number of groups, and the first `groups`. In a group, `different_bits` says how much the images differ from each other. Above `max_different_bits`, two images are together only because both look like another one.
+
+**Endpoint**: `POST /_admin/api/galleries/{gallery}/duplicates/keep-all`
+
+Doesn't show this group again, unless another image joins it.
+
+**Body**:
+```json
+{
+  "paths": ["2024/one.jpg", "phone/one.jpg"]
+}
+```
+
+**Endpoint**: `POST /_admin/api/galleries/{gallery}/duplicates/delete`
+
+Deletes images that are in one group with `keep`. With `move_details`, their captions, tags and comments move to `keep` first.
+
+**Body**:
+```json
+{
+  "keep": "2024/one.jpg",
+  "delete": ["phone/one.jpg"],
+  "move_details": true
+}
+```
+
 ### Get Site Permissions
 
 **Endpoint**: `GET /_admin/api/sites/{site}/permissions`
