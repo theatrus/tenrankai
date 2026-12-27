@@ -755,8 +755,12 @@ pub struct UpdateSortOrderRequest {
     pub sort_order: SortOrder,
     #[serde(default)]
     pub sort_direction: Option<SortDirection>,
+    /// Filenames
     #[serde(default)]
     pub custom_order: Option<Vec<String>>,
+    /// The same, for pages that only know the IDs in the URLs of the images
+    #[serde(default)]
+    pub custom_order_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]

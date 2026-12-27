@@ -117,7 +117,7 @@ impl Gallery {
             items.push(GalleryItem {
                 media_kind: "directory",
                 video: None,
-                name: subdir_name.clone(),
+                label: subdir_name.clone(),
                 display_name,
                 description,
                 path: subdir_path,
@@ -291,7 +291,7 @@ impl Gallery {
                 "image"
             },
             video: self.video_info(image_path, &url_identifier, false).await,
-            name: display_name,
+            label: display_name,
             display_name: None,
             description: None,
             path: url_identifier,
@@ -329,7 +329,7 @@ impl Gallery {
             } else {
                 "Image"
             };
-            item.name = format!("{} {}", kind, i + 1);
+            item.label = format!("{} {}", kind, i + 1);
         }
     }
 
@@ -475,8 +475,8 @@ impl Gallery {
                 (true, false) => return std::cmp::Ordering::Less,
                 (false, true) => return std::cmp::Ordering::Greater,
                 (true, true) => {
-                    let a_name = a.display_name.as_ref().unwrap_or(&a.name);
-                    let b_name = b.display_name.as_ref().unwrap_or(&b.name);
+                    let a_name = a.display_name.as_ref().unwrap_or(&a.label);
+                    let b_name = b.display_name.as_ref().unwrap_or(&b.label);
                     return a_name.cmp(b_name);
                 }
                 _ => {}
@@ -510,6 +510,24 @@ impl Gallery {
         });
     }
 
+    /// The filenames of images in a folder, from the IDs in their URLs. None
+    /// if one of them isn't in that folder.
+    pub(crate) async fn filenames_in_folder(
+        &self,
+        folder: &str,
+        url_ids: &[String],
+    ) -> Option<Vec<String>> {
+        let indexer = self.image_indexer.read().await;
+        url_ids
+            .iter()
+            .map(|id| {
+                let path = indexer.get_path(id)?;
+                let (parent, filename) = path.rsplit_once('/').unwrap_or(("", path));
+                (parent == folder).then(|| filename.to_string())
+            })
+            .collect()
+    }
+
     /// Get the display name for an image path, consistent with the sorted listing order.
     /// For unique_id/sequence modes, returns "Image N" where N reflects the image's
     /// position in the capture-date-sorted folder listing.
@@ -530,7 +548,7 @@ impl Gallery {
         if let Ok(items) = self.scan_directory_with_user(folder, None).await {
             for item in &items {
                 if item.file_path.as_deref() == Some(image_path) {
-                    return item.name.clone();
+                    return item.label.clone();
                 }
             }
         }
@@ -543,7 +561,7 @@ impl Gallery {
         item.file_path
             .as_ref()
             .and_then(|p| p.rsplit('/').next())
-            .unwrap_or(&item.name)
+            .unwrap_or(&item.label)
     }
 
     fn compare_by_capture_time(a: &GalleryItem, b: &GalleryItem) -> std::cmp::Ordering {
@@ -551,7 +569,7 @@ impl Gallery {
             (Some(a_date), Some(b_date)) => a_date.cmp(b_date),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => a.name.cmp(&b.name),
+            (None, None) => Self::sort_filename(a).cmp(Self::sort_filename(b)),
         }
     }
 
@@ -913,7 +931,7 @@ impl Gallery {
                     permissions.can_see_technical_details,
                 )
                 .await,
-            name: StdPath::new(relative_path)
+            label: StdPath::new(relative_path)
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("unknown")
@@ -1334,7 +1352,7 @@ impl Gallery {
                         "image"
                     },
                     video: None,
-                    name: p.path.rsplit('/').next().unwrap_or(&p.path).to_string(),
+                    label: String::new(),
                     display_name: None,
                     description: None,
                     path: p.url_id.clone(),
@@ -1366,6 +1384,10 @@ impl Gallery {
                 if items.len() > max_items {
                     items.truncate(max_items);
                 }
+            }
+            let indexer = self.image_indexer.read().await;
+            for item in &mut items {
+                item.label = indexer.get_display_name(item.file_path.as_deref().unwrap_or(""));
             }
 
             return Ok(items);

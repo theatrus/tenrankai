@@ -99,7 +99,7 @@ mod tests {
         GalleryItem {
             media_kind: "image",
             video: None,
-            name: name.to_string(),
+            label: name.to_string(),
             display_name: None,
             description: None,
             path: path.to_string(),

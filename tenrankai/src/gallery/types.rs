@@ -171,7 +171,10 @@ pub struct GalleryItem {
     pub media_kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<super::video::VideoInfo>,
-    pub name: String,
+    /// Only for people to read: "Image 3" unless images are indexed by
+    /// filename. For a path, use `file_path`.
+    #[serde(rename = "name")]
+    pub label: String,
     pub display_name: Option<String>,
     pub description: Option<String>,
     /// URL path identifier (may be indexed/hashed, not the actual filename)
@@ -228,7 +231,10 @@ pub struct ImageInfo {
     pub media_kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<super::video::VideoInfo>,
-    pub name: String,
+    /// Only for people to read: "Image 3" unless images are indexed by
+    /// filename. For a path, use `path`.
+    #[serde(rename = "name")]
+    pub label: String,
     pub title: Option<String>,
     pub path: String,
     pub url: String,

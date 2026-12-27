@@ -1697,8 +1697,8 @@ This folder should not appear in listings.
 
         // Should have 1 visible folder, hidden folder should not appear
         assert_eq!(items.len(), 1);
-        assert!(items.iter().any(|i| i.name == "visible"));
-        assert!(!items.iter().any(|i| i.name == "hidden"));
+        assert!(items.iter().any(|i| i.label == "visible"));
+        assert!(!items.iter().any(|i| i.label == "hidden"));
     }
 
     #[tokio::test]
@@ -1747,7 +1747,7 @@ Hidden folder
         // Should be able to access hidden folder directly
         let items = gallery.scan_directory("hidden").await.unwrap();
         assert_eq!(items.len(), 1); // Should see the image
-        assert_eq!(items[0].name, "test.jpg");
+        assert_eq!(items[0].label, "test.jpg");
     }
 
     #[tokio::test]

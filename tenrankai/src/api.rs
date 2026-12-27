@@ -607,7 +607,7 @@ pub async fn image_detail_api_handler_for_named(
         })?;
 
     // Update the name to use the sorted display name
-    image_info.name = gallery.get_sorted_display_name(&resolved_path).await;
+    image_info.label = gallery.get_sorted_display_name(&resolved_path).await;
 
     // Get permission resolver for the image path
     let parent_path_for_perms = std::path::Path::new(&resolved_path)
@@ -662,7 +662,7 @@ pub async fn image_detail_api_handler_for_named(
             let prev_item = &images[index - 1];
             Some(crate::gallery::NavigationImage {
                 path: prev_item.path.clone(),
-                name: prev_item.name.clone(),
+                name: prev_item.label.clone(),
                 thumbnail_url: prev_item.thumbnail_url.clone().unwrap_or_default(),
             })
         } else {
@@ -673,7 +673,7 @@ pub async fn image_detail_api_handler_for_named(
             let next_item = &images[index + 1];
             Some(crate::gallery::NavigationImage {
                 path: next_item.path.clone(),
-                name: next_item.name.clone(),
+                name: next_item.label.clone(),
                 thumbnail_url: next_item.thumbnail_url.clone().unwrap_or_default(),
             })
         } else {
@@ -688,7 +688,7 @@ pub async fn image_detail_api_handler_for_named(
                 let item = &images[i];
                 crate::gallery::NavigationImage {
                     path: item.path.clone(),
-                    name: item.name.clone(),
+                    name: item.label.clone(),
                     thumbnail_url: item.thumbnail_url.clone().unwrap_or_default(),
                 }
             })
@@ -700,7 +700,7 @@ pub async fn image_detail_api_handler_for_named(
                 let item = &images[i];
                 crate::gallery::NavigationImage {
                     path: item.path.clone(),
-                    name: item.name.clone(),
+                    name: item.label.clone(),
                     thumbnail_url: item.thumbnail_url.clone().unwrap_or_default(),
                 }
             })
@@ -2654,6 +2654,73 @@ roles = ["viewer"]
                 assert!(metadata.unwrap().unwrap().has_ai_analysis());
                 assert!(!album.join("photo_v2.toml").exists());
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn labels_are_never_taken_for_filenames() {
+        use crate::config::ImageIndexingMode;
+        use crate::openai::background::tests::gallery;
+
+        for indexing in [
+            ImageIndexingMode::Filename,
+            ImageIndexingMode::Sequence,
+            ImageIndexingMode::UniqueId,
+        ] {
+            let hides_filenames = indexing != ImageIndexingMode::Filename;
+            let (mut app_state, _temp_dir) = create_test_app_state().await;
+            let source = TempDir::new().unwrap();
+            let cache = TempDir::new().unwrap();
+            for folder in ["trips/2026", "other"] {
+                fs::create_dir_all(source.path().join(folder))
+                    .await
+                    .unwrap();
+            }
+            for path in ["trips/2026/a.jpg", "trips/2026/b.jpg", "other/c.jpg"] {
+                fs::write(source.path().join(path), b"image").await.unwrap();
+            }
+            let gallery = Arc::new(gallery(source.path(), cache.path(), indexing).await);
+            Arc::get_mut(&mut app_state.site)
+                .unwrap()
+                .resources
+                .galleries = Arc::new(HashMap::from([("test".to_string(), gallery.clone())]));
+
+            let previews = gallery.get_gallery_preview(10).await.unwrap();
+            assert_eq!(previews.len(), 3);
+            for item in &previews {
+                assert_eq!(!item.label.ends_with(".jpg"), hides_filenames);
+            }
+
+            let (_, images) = gallery.list_directory("trips/2026").await.unwrap();
+            assert_eq!(!images[0].label.ends_with(".jpg"), hides_filenames);
+            let (_, others) = gallery.list_directory("other").await.unwrap();
+            let sort = |ids: Vec<String>| {
+                crate::admin::update_sort_order(
+                    ResolvedState(app_state.clone()),
+                    crate::admin::RequireAdmin(crate::login::AuthUser {
+                        username: "admin".into(),
+                    }),
+                    Path(("test".to_string(), "trips/2026".to_string())),
+                    Json(crate::admin::UpdateSortOrderRequest {
+                        sort_order: crate::gallery::SortOrder::Custom,
+                        sort_direction: None,
+                        custom_order: None,
+                        custom_order_ids: Some(ids),
+                    }),
+                )
+            };
+
+            assert!(sort(vec![others[0].path.clone()]).await.is_err());
+            assert!(sort(vec!["Image 1".into()]).await.is_err());
+            let saved = sort(images.iter().rev().map(|i| i.path.clone()).collect())
+                .await
+                .ok()
+                .unwrap();
+            assert_eq!(saved.custom_order, ["b.jpg", "a.jpg"]);
+
+            let (_, images) = gallery.list_directory("trips/2026").await.unwrap();
+            let files: Vec<_> = images.iter().filter_map(|i| i.file_path.clone()).collect();
+            assert_eq!(files, ["trips/2026/b.jpg", "trips/2026/a.jpg"]);
         }
     }
 

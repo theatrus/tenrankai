@@ -41,10 +41,7 @@ export const SortOrderControl: React.FC<SortOrderControlProps> = ({
     if (newOrder === currentSortOrder) return;
 
     if (newOrder === 'custom') {
-      const filenames = images
-        .filter(img => !img.path.includes('/') || img.path.split('/').length <= 2)
-        .map(img => img.name);
-      setDragOrder(filenames);
+      setDragOrder(images.map(img => img.path));
       setCustomOrderMode(true);
       setHasChanges(false);
       return;
@@ -95,22 +92,19 @@ export const SortOrderControl: React.FC<SortOrderControlProps> = ({
   }, []);
 
   const handleDragEnd = useCallback(() => {
-    if (dragItemRef.current === null || dragOverItemRef.current === null) return;
-    if (dragItemRef.current === dragOverItemRef.current) {
-      dragItemRef.current = null;
-      dragOverItemRef.current = null;
-      return;
-    }
+    const from = dragItemRef.current;
+    const to = dragOverItemRef.current;
+    dragItemRef.current = null;
+    dragOverItemRef.current = null;
+    if (from === null || to === null || from === to) return;
 
     setDragOrder(prev => {
       const updated = [...prev];
-      const [removed] = updated.splice(dragItemRef.current!, 1);
-      updated.splice(dragOverItemRef.current!, 0, removed);
+      const [removed] = updated.splice(from, 1);
+      updated.splice(to, 0, removed);
       return updated;
     });
     setHasChanges(true);
-    dragItemRef.current = null;
-    dragOverItemRef.current = null;
   }, []);
 
   const handleSaveCustomOrder = useCallback(async () => {
@@ -119,7 +113,7 @@ export const SortOrderControl: React.FC<SortOrderControlProps> = ({
       await galleryManageApi.updateSortOrder(galleryName, folderPath, {
         sort_order: 'custom',
         sort_direction: currentSortDirection,
-        custom_order: dragOrder,
+        custom_order_ids: dragOrder,
       });
       setCustomOrderMode(false);
       setHasChanges(false);
@@ -132,8 +126,7 @@ export const SortOrderControl: React.FC<SortOrderControlProps> = ({
   }, [galleryName, folderPath, currentSortDirection, dragOrder, onSortChanged]);
 
   const handleResetCustomOrder = useCallback(() => {
-    const filenames = images.map(img => img.name);
-    setDragOrder(filenames);
+    setDragOrder(images.map(img => img.path));
     setHasChanges(false);
   }, [images]);
 
@@ -142,13 +135,10 @@ export const SortOrderControl: React.FC<SortOrderControlProps> = ({
     setHasChanges(false);
   }, []);
 
-  const imagesByName = React.useMemo(() => {
-    const map = new Map<string, string>();
-    for (const img of images) {
-      map.set(img.name, img.thumbnail_url || '');
-    }
-    return map;
-  }, [images]);
+  const imagesByPath = React.useMemo(
+    () => new Map(images.map(img => [img.path, img])),
+    [images],
+  );
 
   return (
     <div className="sort-order-control">
@@ -211,9 +201,9 @@ export const SortOrderControl: React.FC<SortOrderControlProps> = ({
             </div>
           </div>
           <div className="sort-order-drag-grid">
-            {dragOrder.map((filename, index) => (
+            {dragOrder.map((path, index) => (
               <div
-                key={filename}
+                key={path}
                 className="sort-order-drag-item"
                 draggable
                 onDragStart={() => handleDragStart(index)}
@@ -224,12 +214,12 @@ export const SortOrderControl: React.FC<SortOrderControlProps> = ({
                 <div
                   className="sort-order-drag-thumb"
                   style={{
-                    backgroundImage: imagesByName.get(filename)
-                      ? `url("${imagesByName.get(filename)}")`
+                    backgroundImage: imagesByPath.get(path)?.thumbnail_url
+                      ? `url("${imagesByPath.get(path)?.thumbnail_url}")`
                       : undefined,
                   }}
                 />
-                <span className="sort-order-drag-label">{filename}</span>
+                <span className="sort-order-drag-label">{imagesByPath.get(path)?.name}</span>
                 <span className="sort-order-drag-index">{index + 1}</span>
               </div>
             ))}
