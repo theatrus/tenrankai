@@ -94,6 +94,8 @@ pub struct RolePermissionsDto {
     #[serde(default)]
     pub can_add_tags: bool,
     #[serde(default)]
+    pub can_see_tags: bool,
+    #[serde(default)]
     pub can_use_zoom: bool,
     #[serde(default)]
     pub can_use_tile_zoom: bool,
@@ -131,6 +133,7 @@ impl From<&RolePermissions> for RolePermissionsDto {
             can_manage_images: perms.can_manage_images,
             can_set_picks: perms.can_set_picks,
             can_add_tags: perms.can_add_tags,
+            can_see_tags: perms.can_see_tags,
             can_use_zoom: perms.can_use_zoom,
             can_use_tile_zoom: perms.can_use_tile_zoom,
             can_analyze_images: perms.can_analyze_images,

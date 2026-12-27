@@ -150,6 +150,7 @@ export interface RolePermissions {
   can_delete_own_comments: boolean;
   can_set_picks: boolean;
   can_add_tags: boolean;
+  can_see_tags: boolean;
   can_edit_any_comments: boolean;
   can_delete_any_comments: boolean;
   can_manage_images: boolean;
@@ -230,6 +231,8 @@ export interface GalleryData {
   sort_direction?: SortDirection;
   share_url?: string;
   base_url?: string;
+  /** Set on the page with all images that have this tag */
+  tag?: string;
 }
 
 export type SortOrder = 'capture_time' | 'filename' | 'custom';

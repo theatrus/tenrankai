@@ -1454,6 +1454,14 @@ body.image-detail-phone.image-detail-phone-menu > header {
   font-size: 0.9rem;
 }
 
+a.tag {
+  text-decoration: none;
+}
+
+a.tag:hover {
+  text-decoration: underline;
+}
+
 .tag-remove {
   display: inline-flex;
   align-items: center;

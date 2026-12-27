@@ -1,10 +1,12 @@
 use crate::{ImageUserMetadata, MetadataStorage, MetadataStorageError};
 use async_trait::async_trait;
+use futures::StreamExt;
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tenrankai_storage::DynStorage;
 
 /// Default LRU cache size if not configured
@@ -12,6 +14,8 @@ const DEFAULT_CACHE_SIZE: usize = 1000;
 
 /// Default cache TTL in seconds
 const DEFAULT_CACHE_TTL_SECS: u64 = 60;
+
+const TAG_INDEX_CONCURRENT_READS: usize = 16;
 
 /// Cached entry with timestamp for TTL expiration
 struct CacheEntry {
@@ -30,6 +34,20 @@ pub struct StorageMetadataBackend {
     storage: DynStorage,
     cache: Mutex<LruCache<String, CacheEntry>>,
     ttl: Duration,
+    tag_index: tokio::sync::Mutex<TagIndex>,
+}
+
+/// The tags in every .toml sidecar, by sidecar path. A refresh only reads the
+/// sidecars that changed since the last one.
+#[derive(Default)]
+struct TagIndex {
+    refreshed_at: Option<Instant>,
+    sidecars: HashMap<String, TaggedSidecar>,
+}
+
+struct TaggedSidecar {
+    version: Option<(SystemTime, u64)>,
+    tags: Vec<String>,
 }
 
 /// Fields stored in the .md sidecar file (TOML frontmatter + markdown body)
@@ -115,7 +133,53 @@ impl StorageMetadataBackend {
             storage,
             cache: Mutex::new(LruCache::new(size)),
             ttl: Duration::from_secs(ttl_secs),
+            tag_index: tokio::sync::Mutex::new(TagIndex::default()),
         }
+    }
+
+    async fn refresh_tag_index(&self, index: &mut TagIndex) -> Result<(), MetadataStorageError> {
+        if index.refreshed_at.is_some_and(|at| at.elapsed() < self.ttl) {
+            return Ok(());
+        }
+        let entries = self
+            .storage
+            .list_recursive("")
+            .await
+            .map_err(|e| MetadataStorageError::Io(std::io::Error::other(e.to_string())))?;
+
+        let mut sidecars = HashMap::new();
+        let mut changed = Vec::new();
+        for entry in entries {
+            if entry.is_dir || !entry.path.ends_with(".toml") {
+                continue;
+            }
+            let version = entry
+                .metadata
+                .and_then(|m| m.last_modified.map(|modified| (modified, m.size)));
+            match index.sidecars.remove(&entry.path) {
+                Some(known) if version.is_some() && known.version == version => {
+                    sidecars.insert(entry.path, known);
+                }
+                _ => changed.push((entry.path, version)),
+            }
+        }
+
+        let read: Vec<_> = futures::stream::iter(changed)
+            .map(|(path, version)| async move {
+                let content = self.storage.read_to_string(&path).await.ok()?;
+                let tags = toml_edit::de::from_str::<TomlMetadata>(&content)
+                    .map(|data| crate::normalize_tags(data.tags))
+                    .unwrap_or_default();
+                Some((path, TaggedSidecar { version, tags }))
+            })
+            .buffer_unordered(TAG_INDEX_CONCURRENT_READS)
+            .collect()
+            .await;
+        sidecars.extend(read.into_iter().flatten());
+
+        index.sidecars = sidecars;
+        index.refreshed_at = Some(Instant::now());
+        Ok(())
     }
 
     /// Check if a cache entry is still valid (not expired)
@@ -483,6 +547,13 @@ impl MetadataStorage for StorageMetadataBackend {
         self.write_md_file(relative_path, &frontmatter, description.as_deref())
             .await?;
         self.write_toml_file(relative_path, &toml_data).await?;
+        self.tag_index.lock().await.sidecars.insert(
+            Self::get_toml_path(relative_path),
+            TaggedSidecar {
+                version: None,
+                tags: crate::normalize_tags(metadata.tags.clone()),
+            },
+        );
 
         // Update cache (write-through)
         if let Ok(mut cache) = self.cache.lock() {
@@ -519,11 +590,31 @@ impl MetadataStorage for StorageMetadataBackend {
         let _ = self.storage.delete(&toml_path).await;
         let _ = self.storage.delete(&full_ext_path).await;
         let _ = self.storage.delete(&simple_path).await;
+        self.tag_index.lock().await.sidecars.remove(&toml_path);
 
         // Invalidate cache
         self.invalidate(relative_path);
 
         Ok(())
+    }
+
+    async fn filter_by_tag(
+        &self,
+        tag: &str,
+        relative_paths: Vec<String>,
+    ) -> Result<HashSet<String>, MetadataStorageError> {
+        let tag = crate::normalize_tag(tag);
+        let mut index = self.tag_index.lock().await;
+        self.refresh_tag_index(&mut index).await?;
+        Ok(relative_paths
+            .into_iter()
+            .filter(|path| {
+                index
+                    .sidecars
+                    .get(&Self::get_toml_path(path))
+                    .is_some_and(|sidecar| sidecar.tags.contains(&tag))
+            })
+            .collect())
     }
 
     async fn list_all(&self) -> Result<Vec<String>, MetadataStorageError> {
@@ -602,6 +693,36 @@ mod tests {
         let (full, simple) = StorageMetadataBackend::get_md_paths("photos/beach.jpg");
         assert_eq!(full, "photos/beach.jpg.md");
         assert_eq!(simple, "photos/beach.md");
+    }
+
+    #[tokio::test]
+    async fn tag_index_follows_saves_deletes_and_edited_sidecars() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = StorageMetadataBackend::with_options(create_test_storage(dir.path()), 10, 0);
+        let mut tagged = ImageUserMetadata::new();
+        tagged.tags = vec!["Sea".into()];
+        let paths = || vec!["a.jpg".to_string(), "sub/b.jpg".to_string()];
+        let find = async |tag| {
+            let mut found: Vec<_> = backend
+                .filter_by_tag(tag, paths())
+                .await
+                .unwrap()
+                .into_iter()
+                .collect();
+            found.sort();
+            found
+        };
+
+        backend.save("a.jpg", &tagged).await.unwrap();
+        backend.save("sub/b.jpg", &tagged).await.unwrap();
+        assert_eq!(find("SEA ").await, paths());
+
+        std::fs::write(dir.path().join("a.toml"), "tags = [\"mountains\"]").unwrap();
+        assert_eq!(find("sea").await, ["sub/b.jpg"]);
+        assert_eq!(find("mountains").await, ["a.jpg"]);
+
+        backend.delete("sub/b.jpg").await.unwrap();
+        assert!(find("sea").await.is_empty());
     }
 
     #[tokio::test]

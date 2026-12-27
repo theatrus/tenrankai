@@ -117,6 +117,26 @@ roles = ["owner"]
 # Manage (interactive)
 `;
 
+const TAGGED_FOLDER_MD = `+++
+title = "Tagged"
+
+[permissions]
+public_role = "viewer"
+
+[permissions.roles.viewer]
+name = "viewer"
+permissions = { can_view = true, can_see_tags = true }
+
+[permissions.roles.tagger]
+name = "tagger"
+permissions = { can_view = true, can_read_metadata = true, can_add_tags = true }
+
+[[permissions.user_roles]]
+username = "e2euser"
+roles = ["tagger"]
++++
+`;
+
 // Generate everything the server reads at startup. This runs from the
 // Playwright `webServer.command` *before* `cargo run`, so the fresh server's
 // folder scan always sees the fixtures (globalSetup runs after the web server
@@ -134,6 +154,13 @@ function prepareFixtures() {
   }
   // ...except manage/, whose config the sort API rewrites — regenerate it.
   writeFileSync(join(PHOTOS, 'manage', '_folder.md'), MANAGE_FOLDER_MD);
+
+  for (const [folder, tags] of [['tagged', 'sea'], ['tagged-too', 'sea", "black & white']]) {
+    rmSync(join(PHOTOS, folder), { recursive: true, force: true });
+    writeFolderImages(folder);
+    writeFileSync(join(PHOTOS, folder, '_folder.md'), TAGGED_FOLDER_MD);
+    writeFileSync(join(PHOTOS, folder, '01-alpha.toml'), `tags = ["${tags}"]\n`);
+  }
 
   // Isolated mixed-media gallery: actual originals exercise automatic video
   // preparation and browser playback through the same server as photo tests.

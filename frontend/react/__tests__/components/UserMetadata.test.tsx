@@ -11,6 +11,7 @@ function userMetadata(tags: string[], can_add_tags: boolean, imagePath = 'beach.
       metadata={createImageUserMetadata({ tags })}
       imagePath={imagePath}
       galleryName="main"
+      galleryUrl="/gallery"
       isAuthenticated
       permissions={createRolePermissions({ can_add_tags })}
       onUpdate={onUpdate}
@@ -41,6 +42,17 @@ describe('UserMetadata tags', () => {
     expect(screen.getByText('sea')).toBeInTheDocument();
     expect(screen.getByText('sand')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /tag/i })).toBeNull();
+  });
+
+  it('links each tag to the page with all its images', () => {
+    render(userMetadata(['black & white'], true));
+    expect(screen.getByRole('link', { name: 'black & white' })).toHaveAttribute(
+      'href',
+      '/gallery/_tag/black%20%26%20white'
+    );
+
+    click('Edit tags');
+    expect(screen.queryByRole('link', { name: 'black & white' })).toBeNull();
   });
 
   it('shows nothing when there are no tags and none can be added', () => {

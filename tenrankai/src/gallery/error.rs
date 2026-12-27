@@ -17,6 +17,9 @@ pub enum GalleryError {
     #[error("Storage error: {0}")]
     StorageError(#[from] crate::storage::StorageError),
 
+    #[error("Metadata error: {0}")]
+    MetadataError(#[from] crate::metadata_storage::MetadataStorageError),
+
     #[error("Cache error: {0}")]
     CacheError(String),
 

@@ -4,6 +4,10 @@ fixtures/photos/**/*.png
 # Rewritten by the sort API during the interactive test (generated each run)
 fixtures/photos/manage/_folder.md
 
+# Folders for the tag test (generated each run)
+fixtures/photos/tagged/
+fixtures/photos/tagged-too/
+
 # Server resize cache for the fixture gallery
 .cache/
 
