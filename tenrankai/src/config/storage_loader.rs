@@ -318,6 +318,7 @@ impl ConfigStorageLoader {
                 tenrankai_config_storage::StoredGridMode::Square => super::types::GridMode::Square,
             },
             max_columns: stored.max_columns,
+            find_duplicates: stored.find_duplicates,
         })
     }
 

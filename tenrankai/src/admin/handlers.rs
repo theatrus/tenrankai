@@ -1434,6 +1434,7 @@ async fn save_gallery_config(
             preview: existing.preview,
             grid_mode: requested_grid_mode,
             max_columns: request.max_columns.or(existing.max_columns),
+            find_duplicates: existing.find_duplicates,
         }
     } else if let Some(proto) = prototype_config {
         // New gallery - use prototype config as template
@@ -1474,6 +1475,7 @@ async fn save_gallery_config(
             preview: proto.preview,
             grid_mode: requested_grid_mode,
             max_columns: request.max_columns,
+            find_duplicates: proto.find_duplicates,
         }
     } else {
         // New gallery - use hardcoded defaults (no prototype available)
@@ -1519,6 +1521,7 @@ async fn save_gallery_config(
             preview: None,
             grid_mode: requested_grid_mode,
             max_columns: request.max_columns,
+            find_duplicates: false,
         }
     };
 

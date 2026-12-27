@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show images with an AI keyword on tag pages too, to people with `can_see_ai_analysis` in the folder, and link the keywords on an image page.
 - Add the `can_see_tags` permission, which shows tags and their pages to visitors. Nobody has it by default except owners.
 - Store tags in lower case, without spaces around them or repeats, also when they are set through the API.
+- Add the gallery setting `find_duplicates`, which looks for images that are in the gallery more than once. So far it only logs how many it finds.
 - Escape the data in gallery and image pages, so that a tag or comment can't run a script in them.
 - Read an image again on a rescan only when it or a sidecar has changed. An image with a sidecar newer than itself was read in full on every rescan.
 - Update the Cargo and npm dependencies to their latest versions, including webauthn-rs 0.6, seiza 0.73 and resvg 0.51.
