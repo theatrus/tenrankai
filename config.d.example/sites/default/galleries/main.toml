@@ -72,6 +72,8 @@ max_per_folder = 3
 # nothing to other services. It misses some, above all small, turned or partly
 # hidden faces, so look through the images: owners can correct each one on its
 # page. Only owners can download originals, and videos are left out.
+# A folder can have its own setting in _folder.md, which also goes for the
+# folders below it: hide_faces = true, false, or a table like this one.
 # style: "solid" (one colour, safest) or "mosaic" (large blocks)
 # check_first: show an image only after an owner has checked it
 # [hide_faces]

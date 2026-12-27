@@ -302,3 +302,107 @@ async fn files_made_before_faces_were_hidden_are_not_served() {
     let after = server(&directory, Some(HideFaces::default())).await;
     assert!(is_hidden(&image_of(&after.get(shown).await)));
 }
+
+#[tokio::test]
+async fn a_folder_can_have_its_own_setting() {
+    let hidden = Some(HideFaces::default());
+    // The setting of the gallery, of the folder and of the folder below it,
+    // and whether the lowest one hides faces
+    for (gallery, album, day, hides) in [
+        (None, Some("hide_faces = true"), None, true),
+        (None, Some("[hide_faces]\nstyle = \"mosaic\""), None, true),
+        (
+            None,
+            Some("hide_faces = false"),
+            Some("hide_faces = true"),
+            true,
+        ),
+        (None, None, Some("hide_faces = true"), true),
+        (
+            None,
+            Some("hide_faces = true"),
+            Some("hide_faces = false"),
+            false,
+        ),
+        (hidden.clone(), None, Some("hide_faces = false"), false),
+        (
+            hidden.clone(),
+            Some("hide_faces = false"),
+            Some("hidden = false"),
+            false,
+        ),
+        (hidden, Some("hidden = false"), None, true),
+    ] {
+        let directory = TempDir::new().unwrap();
+        let photos = directory.path().join("photos");
+        std::fs::create_dir_all(photos.join("album/day")).unwrap();
+        std::fs::write(photos.join("album/day/face.jpg"), FACE).unwrap();
+        std::fs::write(photos.join("face.jpg"), FACE).unwrap();
+        for (folder, setting) in [("album", album), ("album/day", day)] {
+            if let Some(setting) = setting {
+                let content = format!("+++\n{setting}\n+++\n");
+                std::fs::write(photos.join(folder).join("_folder.md"), content).unwrap();
+            }
+        }
+        let case = format!("{gallery:?} {album:?} {day:?}");
+        let top = gallery.is_some();
+        let server = server(&directory, gallery).await;
+
+        for (image, hides) in [("album/day/face.jpg", hides), ("face.jpg", top)] {
+            let url = format!("/gallery/image/{image}");
+            for size in ["thumbnail", "large"] {
+                let response = server.get(&format!("{url}?size={size}")).await;
+                assert_eq!(is_hidden(&image_of(&response)), hides, "{case} {image}");
+            }
+            let original = server.get(&url).await;
+            assert_eq!(original.as_bytes().as_ref() == FACE, !hides, "{case}");
+            let detail: Value = server
+                .get(&format!("/api/gallery/main/image/{image}"))
+                .add_header(header::COOKIE, owner_cookie())
+                .await
+                .json();
+            assert_eq!(detail.get("hides_faces").is_some(), hides, "{case}");
+            let faces = server
+                .get(&format!("/api/gallery/main/faces/{image}"))
+                .add_header(header::COOKIE, owner_cookie())
+                .await;
+            assert_eq!(faces.status_code() == StatusCode::OK, hides, "{case}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn hiding_faces_in_a_folder_later_covers_files_made_before() {
+    let directory = TempDir::new().unwrap();
+    let urls = [
+        "/gallery/image/album/face.jpg?size=medium",
+        "/gallery/image/album/face.jpg?size=thumbnail",
+    ];
+    let before = server(&directory, None).await;
+    for url in urls {
+        assert!(!is_hidden(&image_of(&before.get(url).await)));
+    }
+    let folder_file = directory.path().join("photos/album/_folder.md");
+    // With an error in the settings, a folder that mentions the faces hides
+    // them, also for people with a role in the gallery
+    for settings in [
+        "hide_faces = true",
+        "hide_faces = true\nmistake = ",
+        "hide_faces = \"yes\"",
+    ] {
+        std::fs::write(&folder_file, format!("+++\n{settings}\n+++\n")).unwrap();
+        let after = server(&directory, None).await;
+        for url in urls {
+            let response = after
+                .get(url)
+                .add_header(header::COOKIE, owner_cookie())
+                .await;
+            assert!(is_hidden(&image_of(&response)), "{settings}: {url}");
+        }
+    }
+    std::fs::write(&folder_file, "+++\nhide_faces = false\n+++\n").unwrap();
+    let shown_again = server(&directory, None).await;
+    for url in urls {
+        assert!(!is_hidden(&image_of(&shown_again.get(url).await)));
+    }
+}

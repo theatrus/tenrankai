@@ -53,6 +53,7 @@ impl Gallery {
             let image_watermark_config = self.config.image_watermark.clone();
 
             // Pre-generate cache filenames (not full paths)
+            let revision = self.faces_revision_of(relative_path);
             let mut variant_configs = Vec::new();
             for (size_str, dimensions, apply_watermark, output_format) in &variants {
                 let cache_filename = self.generate_cache_filename(
@@ -74,7 +75,7 @@ impl Gallery {
             let pregen_token = self.pregeneration_token.lock().await.clone();
             let shutdown_token = self.shutdown_token.clone();
             let cache_storage = self.cache_storage.clone();
-            let loader = self.image_loader();
+            let loader = self.image_loader_for(relative_path, &revision)?;
             let cache_path = self.cache_path.clone();
             let runtime_handle = Handle::current();
 
@@ -267,6 +268,7 @@ impl Gallery {
         let apply_watermark = self.should_apply_watermark(relative_path, size);
 
         // Generate consistent cache keys that include watermark status
+        let revision = self.faces_revision_of(relative_path);
         let cache_filename = self.generate_cache_filename(
             relative_path,
             size,
@@ -316,7 +318,7 @@ impl Gallery {
             let jpeg_quality = self.config.jpeg_quality.unwrap_or(85);
             let webp_quality = self.config.webp_quality.unwrap_or(85.0);
             let cache_storage = self.cache_storage.clone();
-            let loader = self.image_loader();
+            let loader = self.image_loader_for(relative_path, &revision)?;
             let runtime_handle = Handle::current();
             let image_watermark = self.image_watermark.clone();
             let image_watermark_config = self.config.image_watermark.clone();
@@ -429,7 +431,7 @@ impl Gallery {
             let relative_path_owned = relative_path.to_string();
             let shutdown_flag = self.shutdown_flag.clone();
             let cache_storage = self.cache_storage.clone();
-            let loader = self.image_loader();
+            let loader = self.image_loader(relative_path);
             let runtime_handle = Handle::current();
 
             // Track this blocking task for graceful shutdown

@@ -9,6 +9,7 @@ import {
   PermissionConfig,
   RoleInfo,
   FolderInfo,
+  HideFaces,
   ImageWatermarkConfig,
   WatermarkPosition,
   WatermarkImageInfo,
@@ -340,6 +341,33 @@ const WATERMARK_POSITIONS: { value: WatermarkPosition; label: string }[] = [
 ];
 
 const BUILTIN_ROLES = ['viewer', 'contributor', 'admin'];
+
+function HideFacesOptions({ settings, onChange }: { settings: HideFaces; onChange: (settings: HideFaces) => void }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
+      <label>
+        Cover with{' '}
+        <select
+          className="form-input"
+          style={{ width: 'auto', display: 'inline-block' }}
+          value={settings.style ?? 'solid'}
+          onChange={(e) => onChange({ ...settings, style: e.target.value as HideFaces['style'] })}
+        >
+          <option value="solid">One colour (safest)</option>
+          <option value="mosaic">Large blocks</option>
+        </select>
+      </label>
+      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <input
+          type="checkbox"
+          checked={settings.check_first ?? false}
+          onChange={(e) => onChange({ ...settings, check_first: e.target.checked })}
+        />
+        Show an image only after an owner has checked it
+      </label>
+    </div>
+  );
+}
 
 function getAvailableRoles(customRoles: Record<string, RoleInfo>): string[] {
   const roleSet = new Set(BUILTIN_ROLES);
@@ -785,36 +813,10 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
               correct each one on its page. Only owners can download originals, and videos are left out.
             </small>
             {gallerySettings.hide_faces && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <label>
-                  Cover with{' '}
-                  <select
-                    className="form-input"
-                    style={{ width: 'auto', display: 'inline-block' }}
-                    value={gallerySettings.hide_faces.style ?? 'solid'}
-                    onChange={(e) =>
-                      updateGallerySettings({
-                        hide_faces: { ...gallerySettings.hide_faces, style: e.target.value as 'solid' | 'mosaic' },
-                      })
-                    }
-                  >
-                    <option value="solid">One colour (safest)</option>
-                    <option value="mosaic">Large blocks</option>
-                  </select>
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={gallerySettings.hide_faces.check_first ?? false}
-                    onChange={(e) =>
-                      updateGallerySettings({
-                        hide_faces: { ...gallerySettings.hide_faces, check_first: e.target.checked },
-                      })
-                    }
-                  />
-                  Show an image only after an owner has checked it
-                </label>
-              </div>
+              <HideFacesOptions
+                settings={gallerySettings.hide_faces}
+                onChange={(hide_faces) => updateGallerySettings({ hide_faces })}
+              />
             )}
           </div>
 
@@ -1437,6 +1439,7 @@ function FolderPermissionsModal({
   const [description, setDescription] = useState('');
   const [gridMode, setGridMode] = useState<string | undefined>(undefined);
   const [maxColumns, setMaxColumns] = useState<number | undefined>(undefined);
+  const [hideFaces, setHideFaces] = useState<HideFaces | boolean | null>(null);
   const [sortOrder, setSortOrder] = useState<string | undefined>(undefined);
   const [sortDirection, setSortDirection] = useState<string | undefined>(undefined);
   const [customOrder, setCustomOrder] = useState<string[]>([]);
@@ -1477,6 +1480,7 @@ function FolderPermissionsModal({
         setDescription(data.description);
         setGridMode(data.grid_mode);
         setMaxColumns(data.max_columns);
+        setHideFaces(data.hide_faces ?? null);
         setSortOrder(data.sort_order);
         setSortDirection(data.sort_direction);
         setCustomOrder(data.custom_order || []);
@@ -1498,6 +1502,7 @@ function FolderPermissionsModal({
         description,
         grid_mode: gridMode,
         max_columns: maxColumns,
+        hide_faces: hideFaces,
         sort_order: sortOrder,
         sort_direction: sortDirection,
         custom_order: sortOrder === 'custom' ? customOrder : undefined,
@@ -1680,6 +1685,28 @@ function FolderPermissionsModal({
                   onChange={(e) => setMaxColumns(e.target.value ? Number(e.target.value) : undefined)}
                 />
               </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="folder-hide-faces">Faces</label>
+              <select
+                id="folder-hide-faces"
+                className="form-input"
+                value={hideFaces === null ? '' : hideFaces ? 'hide' : 'show'}
+                onChange={(e) =>
+                  setHideFaces(e.target.value === '' ? null : e.target.value === 'hide' ? { style: 'solid' } : false)
+                }
+              >
+                <option value="">Inherit from the folder above or the gallery</option>
+                <option value="hide">Hide</option>
+                <option value="show">Show</option>
+              </select>
+              <small style={{ color: 'var(--color-text-muted)' }}>
+                This goes for the folders below it too. Hiding can miss some faces, so look through the images. It leaves out videos.
+              </small>
+              {hideFaces && (
+                <HideFacesOptions settings={hideFaces === true ? {} : hideFaces} onChange={setHideFaces} />
+              )}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>

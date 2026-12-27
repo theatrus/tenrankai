@@ -194,6 +194,8 @@ export interface FolderListResponse {
 }
 
 export interface FolderPermissions {
+  /** Null: as the folder above, or the gallery */
+  hide_faces?: HideFaces | boolean | null;
   hidden: boolean;
   permissions: PermissionConfig;
   description: string;
@@ -205,6 +207,8 @@ export interface FolderPermissions {
 }
 
 export interface UpdateFolderPermissionsRequest {
+  /** Null: as the folder above, or the gallery */
+  hide_faces?: HideFaces | boolean | null;
   hidden: boolean;
   permissions: PermissionConfig;
   description: string;

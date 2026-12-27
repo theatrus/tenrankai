@@ -101,6 +101,8 @@ pub struct Gallery {
     pub(crate) face_checks_applied:
         RwLock<std::collections::HashMap<String, (String, std::time::Instant)>>,
     pub(crate) saving_face_checks: Mutex<()>,
+    /// The folders with a `hide_faces` setting of their own
+    pub(crate) folder_hide_faces: std::sync::RwLock<faces::FolderSettings>,
     pub(crate) video_records: RwLock<std::collections::HashMap<String, video::VideoRecord>>,
     pub(crate) video_wakeup: tokio::sync::Notify,
     pub(crate) video_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -158,6 +160,7 @@ impl Gallery {
             duplicates_lock: Mutex::new(()),
             face_checks_applied: RwLock::new(std::collections::HashMap::new()),
             saving_face_checks: Mutex::new(()),
+            folder_hide_faces: Default::default(),
             video_records: RwLock::new(std::collections::HashMap::new()),
             video_wakeup: tokio::sync::Notify::new(),
             video_task: Mutex::new(None),

@@ -85,7 +85,7 @@ pub async fn video_handler_for_named(
         .unwrap_or(&path)
         .to_string();
     if !valid_path(&resolved)
-        || gallery.config.video.is_none()
+        || gallery.leaves_out_video(&resolved)
         || !tenrankai_video::is_video_path(&resolved)
     {
         return ApiResponse::NotFound.into_response();
@@ -140,7 +140,7 @@ impl Gallery {
         request: &HeaderMap,
         method: &Method,
     ) -> Response {
-        if !valid_path(path) || self.config.video.is_none() || !tenrankai_video::is_video_path(path)
+        if !valid_path(path) || self.leaves_out_video(path) || !tenrankai_video::is_video_path(path)
         {
             return ApiResponse::NotFound.into_response();
         }

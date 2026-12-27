@@ -10,7 +10,7 @@ use super::extractors::RequireAdmin;
 use super::types::*;
 use crate::cache::queue::{CacheCleanupRequest, CacheGenerationRequest};
 use crate::gallery::path_utils::{self, SidecarPaths};
-use crate::gallery::{SortDirection, SortOrder};
+use crate::gallery::{FolderConfig, SortDirection, SortOrder};
 use crate::permissions::types::RolePermissions;
 use crate::site::ResolvedState;
 use crate::storage::DynStorage;
@@ -1985,6 +1985,9 @@ pub async fn get_folder_permissions(
     // read_folder_metadata_full returns Option<FolderMetadata>
     let metadata = gallery_obj.read_folder_metadata_full(&folder_path).await;
 
+    let hide_faces = metadata
+        .as_ref()
+        .and_then(|meta| meta.config.hide_faces.clone());
     let (
         hidden,
         hidden_images,
@@ -2066,6 +2069,7 @@ pub async fn get_folder_permissions(
     };
 
     Ok(Json(FolderPermissionsResponse {
+        hide_faces,
         hidden,
         hidden_images,
         permissions,
@@ -2238,7 +2242,14 @@ pub async fn update_folder_permissions(
         file.set_list("hidden_images", hidden_images);
     }
     file.description = request.description.clone();
-    let hidden_images = file.config().map_err(AdminError::BadRequest)?.hidden_images;
+    if let Some(hide_faces) = &request.hide_faces {
+        file.set_hide_faces(hide_faces.as_ref());
+    }
+    let FolderConfig {
+        hidden_images,
+        hide_faces,
+        ..
+    } = file.config().map_err(AdminError::BadRequest)?;
     gallery_obj.write_folder_file(&folder_path, &file).await?;
 
     // Refresh the folder cache to pick up changes
@@ -2248,6 +2259,7 @@ pub async fn update_folder_permissions(
         .map_err(|e| AdminError::Internal(format!("Failed to refresh folder cache: {}", e)))?;
 
     Ok(Json(FolderPermissionsResponse {
+        hide_faces,
         hidden: request.hidden,
         hidden_images,
         permissions: request.permissions,

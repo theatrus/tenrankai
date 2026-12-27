@@ -152,7 +152,12 @@ impl Gallery {
                     {
                         let mime_type = output_format.mime_type();
                         return self
-                            .serve_image_derivative(&cache_filename, mime_type, request_headers)
+                            .serve_image_derivative(
+                                relative_path,
+                                &cache_filename,
+                                mime_type,
+                                request_headers,
+                            )
                             .await;
                     }
 
@@ -168,10 +173,17 @@ impl Gallery {
                             // Tile was generated and written to storage, serve it
                             let mime_type = output_format.mime_type();
                             return self
-                                .serve_image_derivative(&cache_filename, mime_type, request_headers)
+                                .serve_image_derivative(
+                                    relative_path,
+                                    &cache_filename,
+                                    mime_type,
+                                    request_headers,
+                                )
                                 .await;
                         }
-                        Err(e) if self.hides_faces() => return self.not_shown(&e, relative_path),
+                        Err(e) if self.hides_faces(relative_path) => {
+                            return self.not_shown(&e, relative_path);
+                        }
                         Err(e) => {
                             error!("Failed to generate tile: {}", e);
                             return ApiResponse::InternalServerError.into_response();
@@ -202,7 +214,12 @@ impl Gallery {
                         debug!("Serving cached image: {}", cache_filename);
                         let mime_type = output_format.mime_type();
                         return self
-                            .serve_image_derivative(&cache_filename, mime_type, request_headers)
+                            .serve_image_derivative(
+                                relative_path,
+                                &cache_filename,
+                                mime_type,
+                                request_headers,
+                            )
                             .await;
                     }
 
@@ -215,14 +232,21 @@ impl Gallery {
                             // Image was generated and written to storage, serve it
                             let mime_type = output_format.mime_type();
                             return self
-                                .serve_image_derivative(&cache_filename, mime_type, request_headers)
+                                .serve_image_derivative(
+                                    relative_path,
+                                    &cache_filename,
+                                    mime_type,
+                                    request_headers,
+                                )
                                 .await;
                         }
                         // Not the original: it needs its own permission
                         Err(crate::gallery::GalleryError::StorageError(
                             StorageError::NotFound(_),
                         )) => return ApiResponse::ImageNotFound.into_response(),
-                        Err(e) if self.hides_faces() => return self.not_shown(&e, relative_path),
+                        Err(e) if self.hides_faces(relative_path) => {
+                            return self.not_shown(&e, relative_path);
+                        }
                         Err(e) => {
                             error!("Failed to resize image: {}", e);
                             return ApiResponse::InternalServerError.into_response();
@@ -255,6 +279,7 @@ impl Gallery {
 
     async fn serve_image_derivative(
         &self,
+        path: &str,
         cache_key: &str,
         mime_type: &str,
         request_headers: &HeaderMap,
@@ -265,7 +290,7 @@ impl Gallery {
         response
             .headers_mut()
             .append(header::VARY, axum::http::HeaderValue::from_static("Accept"));
-        if self.hides_faces() {
+        if self.hides_faces(path) {
             // Ask each time: an owner may have hidden another face
             response.headers_mut().insert(
                 header::CACHE_CONTROL,
@@ -282,7 +307,7 @@ impl Gallery {
         request_headers: &HeaderMap,
     ) -> Response {
         let mut response = self.stream_from_source(path, request_headers).await;
-        if self.hides_faces() {
+        if self.hides_faces(path) {
             // Only owners get here. A shared cache must not keep it for others.
             response.headers_mut().insert(
                 header::CACHE_CONTROL,

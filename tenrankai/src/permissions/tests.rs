@@ -389,6 +389,7 @@ mod scenario_tests {
             astro: false,
             hidden: false,
             hidden_images: vec![],
+            hide_faces: None,
             permissions: Default::default(),
             grid_mode: None,
             max_columns: None,
@@ -580,6 +581,7 @@ mod scenario_tests {
             astro: false,
             hidden: false,
             hidden_images: vec![],
+            hide_faces: None,
             permissions: Default::default(),
             grid_mode: None,
             max_columns: None,
@@ -643,6 +645,7 @@ mod scenario_tests {
             astro: false,
             hidden: true, // Hidden from gallery listings
             hidden_images: vec![],
+            hide_faces: None,
             permissions: Default::default(),
             grid_mode: None,
             max_columns: None,
@@ -786,6 +789,7 @@ mod scenario_tests {
             astro: false,
             hidden: false,
             hidden_images: vec![],
+            hide_faces: None,
             permissions: PermissionConfig {
                 site_admins: Vec::new(),
                 public_role: Some("location_viewer".to_string()),

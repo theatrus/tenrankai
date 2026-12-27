@@ -891,7 +891,7 @@ fn create_router(app_state: AppState, built_site: Arc<site::Site>) -> axum::Rout
             }),
         );
 
-        if gallery.hides_faces() {
+        {
             let faces = format!("/api/gallery/{}/faces/{{*path}}", name);
             let uncovered = format!("/api/gallery/{}/uncovered/{{*path}}", name);
             router = router

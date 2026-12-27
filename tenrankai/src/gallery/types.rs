@@ -376,6 +376,23 @@ impl std::fmt::Display for SortDirection {
     }
 }
 
+/// `hide_faces = true`, `false`, or a table like the gallery's
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FolderHideFaces {
+    Switch(bool),
+    Settings(tenrankai_faces::HideFaces),
+}
+
+impl FolderHideFaces {
+    pub(crate) fn settings(&self) -> Option<tenrankai_faces::HideFaces> {
+        match self {
+            Self::Switch(on) => on.then(Default::default),
+            Self::Settings(settings) => Some(settings.clone()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct FolderConfig {
     #[serde(default)]
@@ -388,6 +405,10 @@ pub(crate) struct FolderConfig {
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_images: Vec<String>,
+
+    /// Takes the place of the gallery's setting, here and in folders below
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_faces: Option<FolderHideFaces>,
 
     #[serde(default)]
     pub permissions: crate::permissions::types::PermissionConfig,

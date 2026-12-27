@@ -129,7 +129,7 @@ impl Gallery {
         url_id: &str,
         technical: bool,
     ) -> Option<VideoInfo> {
-        if self.config.video.is_none() || !tenrankai_video::is_video_path(path) {
+        if self.leaves_out_video(path) || !tenrankai_video::is_video_path(path) {
             return None;
         }
         let record = self.video_record(path).await;
@@ -252,7 +252,7 @@ impl Gallery {
                     .read_all()
                     .await
                     .keys()
-                    .filter(|p| tenrankai_video::is_video_path(p))
+                    .filter(|p| tenrankai_video::is_video_path(p) && !worker.leaves_out_video(p))
                     .cloned()
                     .collect();
                 let removed: Vec<_> = worker
