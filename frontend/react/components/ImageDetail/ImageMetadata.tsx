@@ -1,5 +1,6 @@
 import { formatVideoDuration } from './VideoDisplay';
 import { ImageInfo, RolePermissions } from '../../types/index.ts';
+import { TagLink } from './TagLink.tsx';
 
 interface ImageMetadataProps {
   image: ImageInfo;
@@ -221,7 +222,13 @@ export function LocationMetadata({ image, permissions }: { image: ImageInfo; per
   );
 }
 
-export function AIMetadata({ image, permissions }: { image: ImageInfo; permissions: RolePermissions }) {
+interface AIMetadataProps {
+  image: ImageInfo;
+  permissions: RolePermissions;
+  galleryUrl: string;
+}
+
+export function AIMetadata({ image, permissions, galleryUrl }: AIMetadataProps) {
   const userMetadata = image.user_metadata;
 
   // Only show if AI analysis has been performed and user has permission
@@ -244,9 +251,7 @@ export function AIMetadata({ image, permissions }: { image: ImageInfo; permissio
           <h4>Keywords</h4>
           <div className="keyword-tags">
             {userMetadata.ai_keywords.map((keyword, index) => (
-              <span key={index} className="keyword-tag">
-                {keyword}
-              </span>
+              <TagLink key={index} tag={keyword} galleryUrl={galleryUrl} className="keyword-tag" />
             ))}
           </div>
         </div>

@@ -1293,3 +1293,77 @@ async fn test_saved_tags_are_normalized_and_found_at_once() {
         assert!(!response.text().contains("</script><b>"), "{url}");
     }
 }
+
+#[tokio::test]
+async fn test_tag_page_shows_ai_keywords_only_where_the_visitor_may_see_them() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    set_viewer_permissions(&mut config, |p| p.can_see_tags = true);
+    let photos_dir =
+        std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+    // The root has can_see_tags alone, "analyzed" has can_see_ai_analysis alone.
+    create_tagged_images(
+        &photos_dir,
+        &[
+            ("root-tag.jpg", "\"sea\""),
+            ("root-keyword.jpg", ""),
+            ("root-boat.jpg", ""),
+            ("analyzed/other-tag.jpg", "\"sea\""),
+            ("analyzed/other-keyword.jpg", ""),
+        ],
+    );
+    for (path, keyword) in [
+        ("root-keyword.toml", "Sea"),
+        ("root-boat.toml", "boat"),
+        ("analyzed/other-keyword.toml", "Sea"),
+    ] {
+        std::fs::write(
+            photos_dir.join(path),
+            format!("ai_keywords = [\"{keyword}\"]\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        photos_dir.join("analyzed/_folder.md"),
+        r#"+++
+[permissions]
+public_role = "analyst"
+
+[permissions.roles.analyst]
+name = "analyst"
+
+[permissions.roles.analyst.permissions]
+can_view = true
+can_see_ai_analysis = true
++++
+"#,
+    )
+    .unwrap();
+
+    let server = TestServer::new(create_app(config, None).await);
+    let response = server.get("/gallery/_tag/sea").await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    let html = response.text();
+    for (name, shown) in [
+        ("root-tag", true),
+        ("root-keyword", false),
+        ("other-tag", false),
+        ("other-keyword", true),
+    ] {
+        assert_eq!(html.contains(&format!("{name}.jpg")), shown, "{name}");
+    }
+
+    // A page that isn't there must not tell that an image has the keyword.
+    let response = server.get("/gallery/_tag/boat").await;
+    assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+
+    let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
+    let html = server
+        .get("/gallery/_tag/sea")
+        .add_header(header::COOKIE, HeaderValue::from_str(&cookie).unwrap())
+        .await
+        .text();
+    for name in ["root-tag", "root-keyword", "other-tag", "other-keyword"] {
+        assert!(html.contains(&format!("{name}.jpg")), "{name}");
+    }
+}

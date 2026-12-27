@@ -689,6 +689,7 @@ Tenrankai uses a flexible role-based access control (RBAC) system that allows fi
   - `can_set_picks` - Set pick/reject status
   - `can_add_tags` - Add tags to images
   - `can_see_tags` - See tags, and the page with all images that have a tag, without `can_read_metadata`. Use it to show tags to visitors.
+  - `can_see_ai_analysis` - See the AI description and keywords, and images with a keyword on its tag page
 - **Moderation**:
   - `can_edit_any_comments` - Edit anyone's comments
   - `can_delete_any_comments` - Delete anyone's comments

@@ -310,7 +310,7 @@ pub async fn gallery_handler_for_named(
     }
 }
 
-/// The page with all images that have a tag
+/// The page with all images that have a tag or an AI keyword
 #[axum::debug_handler(state = crate::AppState)]
 pub async fn tag_handler_for_named(
     ResolvedState(app_state): ResolvedState,

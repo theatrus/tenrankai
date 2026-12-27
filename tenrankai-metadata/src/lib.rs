@@ -7,7 +7,7 @@ pub use providers::{SidecarMetadataStorage, StorageMetadataBackend};
 pub use types::{AstroObject, AstroSolution, Comment, ImageUserMetadata, PickStatus};
 
 use async_trait::async_trait;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub fn normalize_tag(tag: &str) -> String {
     tag.trim().to_lowercase()
@@ -19,6 +19,20 @@ pub fn normalize_tags(tags: Vec<String>) -> Vec<String> {
         .map(|tag| normalize_tag(tag))
         .filter(|tag| !tag.is_empty() && seen.insert(tag.clone()))
         .collect()
+}
+
+/// Where an image has a word: in its tags, in its AI keywords, or in both.
+/// They are kept apart because they need different permissions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TagMatch {
+    pub tag: bool,
+    pub keyword: bool,
+}
+
+impl TagMatch {
+    pub fn any(self) -> bool {
+        self.tag || self.keyword
+    }
 }
 
 /// Trait for pluggable metadata storage backends
@@ -59,22 +73,28 @@ pub trait MetadataStorage: Send + Sync {
     /// List all images that have metadata
     async fn list_all(&self) -> Result<Vec<String>, MetadataStorageError>;
 
-    /// Which of these images have a tag, whatever its case
-    async fn filter_by_tag(
+    /// Which of these images have a tag or an AI keyword, whatever its case.
+    /// Images with neither are left out.
+    async fn find_tag(
         &self,
         tag: &str,
         relative_paths: Vec<String>,
-    ) -> Result<HashSet<String>, MetadataStorageError> {
+    ) -> Result<HashMap<String, TagMatch>, MetadataStorageError> {
         let tag = normalize_tag(tag);
-        let mut tagged = HashSet::new();
+        let has = |words: &[String]| words.iter().any(|word| normalize_tag(word) == tag);
+        let mut found = HashMap::new();
         for path in relative_paths {
-            if let Some(metadata) = self.load(&path).await?
-                && metadata.tags.iter().any(|t| normalize_tag(t) == tag)
-            {
-                tagged.insert(path);
+            if let Some(metadata) = self.load(&path).await? {
+                let tag_match = TagMatch {
+                    tag: has(&metadata.tags),
+                    keyword: has(&metadata.ai_keywords),
+                };
+                if tag_match.any() {
+                    found.insert(path, tag_match);
+                }
             }
         }
-        Ok(tagged)
+        Ok(found)
     }
 
     /// Batch load metadata for multiple images
