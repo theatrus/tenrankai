@@ -310,7 +310,9 @@ async fn build_image_context(gallery: &Gallery, relative_path: &str) -> ImageCon
     // Get title and description from user metadata storage
     if let Some(user_meta) = gallery
         .user_metadata_storage
-        .load(relative_path)
+        .load(&crate::gallery::grouping::canonical_metadata_path(
+            relative_path,
+        ))
         .await
         .ok()
         .flatten()
@@ -336,11 +338,37 @@ async fn build_image_context(gallery: &Gallery, relative_path: &str) -> ImageCon
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{config::ImageIndexingMode, openai::OpenAIConfig, storage::FilesystemStorage};
 
-    async fn gallery(
+    /// A client for a server that finds a bridge in every image
+    pub(crate) async fn test_client() -> OpenAIClient {
+        let answer = serde_json::json!({ "id": "1", "output": [{
+            "type": "message",
+            "role": "assistant",
+            "content": [{
+                "type": "output_text",
+                "text": r#"{"keywords": ["bridge"], "alt_text": "A bridge"}"#,
+            }],
+        }]});
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(move || async move { axum::Json(answer) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        OpenAIClient::new(OpenAIConfig {
+            api_key: "key".into(),
+            api_url,
+            rate_limit_ms: 0,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    pub(crate) async fn gallery(
         source: &std::path::Path,
         cache: &std::path::Path,
         image_indexing: ImageIndexingMode,
@@ -380,28 +408,7 @@ mod tests {
 
     #[tokio::test]
     async fn analyzes_each_image_once() {
-        let answer = serde_json::json!({ "id": "1", "output": [{
-            "type": "message",
-            "role": "assistant",
-            "content": [{
-                "type": "output_text",
-                "text": r#"{"keywords": ["bridge"], "alt_text": "A bridge"}"#,
-            }],
-        }]});
-        let app = axum::Router::new().route(
-            "/",
-            axum::routing::post(move || async move { axum::Json(answer) }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let api_url = format!("http://{}/", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await });
-        let client = OpenAIClient::new(OpenAIConfig {
-            api_key: "key".into(),
-            api_url,
-            rate_limit_ms: 0,
-            ..Default::default()
-        })
-        .unwrap();
+        let client = test_client().await;
 
         for indexing in [ImageIndexingMode::Filename, ImageIndexingMode::UniqueId] {
             let source = tempfile::tempdir().unwrap();

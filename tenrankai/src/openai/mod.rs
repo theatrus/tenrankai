@@ -3,7 +3,7 @@
 //! This module provides AI-powered image analysis using OpenAI's Vision API
 //! to generate keywords and accessibility alt-text for gallery images.
 
-mod background;
+pub(crate) mod background;
 mod client;
 mod config;
 mod error;

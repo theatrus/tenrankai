@@ -329,7 +329,9 @@ async fn build_image_context(gallery: &Gallery, relative_path: &str) -> ImageCon
     // Get title and description from user metadata storage
     if let Some(user_meta) = gallery
         .user_metadata_storage
-        .load(relative_path)
+        .load(&crate::gallery::grouping::canonical_metadata_path(
+            relative_path,
+        ))
         .await
         .ok()
         .flatten()
