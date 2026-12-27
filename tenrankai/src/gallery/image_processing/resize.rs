@@ -32,11 +32,11 @@ impl Gallery {
         };
 
         let task_key = format!("batch:{}:{}", relative_path, variants_hash);
-        let handle = self.task_deduplicator.should_execute(task_key).await;
+        let handle = self.task_deduplicator.execute_or_wait(task_key).await;
 
         let mut result_paths = Vec::new();
 
-        if handle.is_executor() {
+        if let Some(handle) = handle {
             // We're the executor, process all variants
 
             // Ensure cache directory exists using storage
@@ -78,9 +78,10 @@ impl Gallery {
             let runtime_handle = Handle::current();
 
             // Acquire semaphore permit to limit concurrent image processing
-            let _permit = self
+            let permit = self
                 .image_processing_semaphore
-                .acquire()
+                .clone()
+                .acquire_owned()
                 .await
                 .map_err(|_| {
                     GalleryError::ProcessingError("Image processing semaphore closed".to_string())
@@ -94,6 +95,8 @@ impl Gallery {
                 tokio::task::spawn_blocking(move || -> Result<Vec<PathBuf>, GalleryError> {
                     // Guard is moved into blocking task, dropped when task completes
                     let _guard = _task_guard;
+                    // Finish even if the request that started this is gone
+                    let _permit = permit;
                     // Helper to check if cancelled
                     let is_cancelled =
                         || pregen_token.is_cancelled() || shutdown_token.is_cancelled();
@@ -183,17 +186,14 @@ impl Gallery {
                     }
 
                     debug!("Completed batch processing for {}", relative_path_owned);
+                    runtime_handle.block_on(handle.complete());
                     Ok(paths)
                 })
                 .await??;
 
             result_paths = generated_paths;
-
-            // Mark task as complete
-            handle.complete().await;
         } else {
-            // We're a waiter, wait for the executor to finish
-            handle.wait().await;
+            // Someone else has just done it
 
             // Reconstruct the paths that should have been generated
             for (size_str, _, apply_watermark, output_format) in &variants {
@@ -284,15 +284,16 @@ impl Gallery {
             output_format.extension(),
             apply_watermark
         );
-        let handle = self.task_deduplicator.should_execute(task_key).await;
+        let handle = self.task_deduplicator.execute_or_wait(task_key).await;
 
-        if handle.is_executor() {
+        if let Some(handle) = handle {
             // We're the executor, generate the image
 
             // Acquire semaphore permit to limit concurrent image processing
-            let _permit = self
+            let permit = self
                 .image_processing_semaphore
-                .acquire()
+                .clone()
+                .acquire_owned()
                 .await
                 .map_err(|_| {
                     GalleryError::ProcessingError("Image processing semaphore closed".to_string())
@@ -319,6 +320,8 @@ impl Gallery {
             tokio::task::spawn_blocking(move || -> Result<(), GalleryError> {
                 // Guard is moved into blocking task, dropped when task completes
                 let _guard = _task_guard;
+                // Finish even if the request that started this is gone
+                let _permit = permit;
                 let data = process_image_from_storage(
                     &source_storage,
                     &relative_path_owned,
@@ -341,15 +344,10 @@ impl Gallery {
                     Bytes::from(data),
                     &runtime_handle,
                 )?;
+                runtime_handle.block_on(handle.complete());
                 Ok(())
             })
             .await??;
-
-            // Mark task as complete
-            handle.complete().await;
-        } else {
-            // We're a waiter, wait for the executor to finish
-            handle.wait().await;
         }
 
         Ok(cache_path)
@@ -395,15 +393,16 @@ impl Gallery {
             tile_size,
             output_format.extension()
         );
-        let handle = self.task_deduplicator.should_execute(task_key).await;
+        let handle = self.task_deduplicator.execute_or_wait(task_key).await;
 
-        if handle.is_executor() {
+        if let Some(handle) = handle {
             // We're the executor, generate all tiles for this image
 
             // Acquire semaphore permit to limit concurrent image processing
-            let _permit = self
+            let permit = self
                 .image_processing_semaphore
-                .acquire()
+                .clone()
+                .acquire_owned()
                 .await
                 .map_err(|_| {
                     GalleryError::ProcessingError("Image processing semaphore closed".to_string())
@@ -426,6 +425,8 @@ impl Gallery {
             tokio::task::spawn_blocking(move || -> Result<(), GalleryError> {
                 // Guard is moved into blocking task, dropped when task completes
                 let _guard = _task_guard;
+                // Finish even if the request that started this is gone
+                let _permit = permit;
                 process_all_tiles_from_storage(
                     &source_storage,
                     &relative_path_owned,
@@ -434,15 +435,11 @@ impl Gallery {
                     &shutdown_flag,
                     &cache_storage,
                     &runtime_handle,
-                )
+                )?;
+                runtime_handle.block_on(handle.complete());
+                Ok(())
             })
             .await??;
-
-            // Mark task as complete
-            handle.complete().await;
-        } else {
-            // We're a waiter, wait for the executor to finish
-            handle.wait().await;
         }
 
         Ok(cache_path)
@@ -942,5 +939,50 @@ mod tests {
         let grid_height = resized_height.div_ceil(1024);
         assert_eq!(grid_width, 1);
         assert_eq!(grid_height, 1);
+    }
+
+    #[tokio::test]
+    async fn an_image_is_generated_after_the_first_request_for_it_is_cancelled() {
+        use super::OutputFormat;
+        use crate::storage::FilesystemStorage;
+        use std::{sync::Arc, time::Duration};
+
+        let source = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        image::RgbImage::from_pixel(64, 32, Rgb([200, 30, 30]))
+            .save(source.path().join("a.jpg"))
+            .unwrap();
+        let mut gallery = crate::gallery::Gallery::new(
+            crate::GallerySystemConfig::default(),
+            Arc::new(FilesystemStorage::new(source.path())),
+            Arc::new(FilesystemStorage::new(cache.path())),
+        );
+        gallery.image_processing_semaphore = Arc::new(tokio::sync::Semaphore::new(1));
+        let gallery = Arc::new(gallery);
+        let request = || {
+            let gallery = gallery.clone();
+            tokio::spawn(async move {
+                gallery
+                    .get_resized_image("a.jpg", "thumbnail", OutputFormat::Jpeg)
+                    .await
+            })
+        };
+
+        // Keep the first request waiting for a slot while the second one
+        // waits for the first.
+        let permit = gallery.image_processing_semaphore.acquire().await.unwrap();
+        let first = request();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let second = request();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        first.abort();
+        drop(permit);
+
+        tokio::time::timeout(Duration::from_secs(5), second)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 1);
     }
 }
