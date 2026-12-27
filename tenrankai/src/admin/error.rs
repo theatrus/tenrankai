@@ -35,6 +35,17 @@ impl IntoResponse for AdminError {
     }
 }
 
+impl From<crate::gallery::GalleryError> for AdminError {
+    fn from(err: crate::gallery::GalleryError) -> Self {
+        match err {
+            crate::gallery::GalleryError::BrokenFolderFile { .. } => {
+                AdminError::BadRequest(err.to_string())
+            }
+            _ => AdminError::Internal(err.to_string()),
+        }
+    }
+}
+
 impl From<tenrankai_users::UserStorageError> for AdminError {
     fn from(err: tenrankai_users::UserStorageError) -> Self {
         match err {

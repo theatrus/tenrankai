@@ -1187,64 +1187,6 @@ impl Gallery {
         Some(cached)
     }
 
-    /// Read folder metadata directly from storage (bypasses cache)
-    /// Use read_folder_metadata_full() for cached access
-    pub(crate) async fn read_folder_metadata_from_storage(
-        &self,
-        folder_path: &str,
-    ) -> Option<super::FolderMetadata> {
-        // Build the path to _folder.md using storage abstraction
-        let folder_md_path = if folder_path.is_empty() {
-            "_folder.md".to_string()
-        } else {
-            format!("{}/_folder.md", folder_path)
-        };
-
-        match self.source_storage.read_to_string(&folder_md_path).await {
-            Ok(content) => {
-                // Check if content starts with TOML front matter
-                if content.trim_start().starts_with("+++") {
-                    // Parse TOML front matter
-                    let parts: Vec<&str> = content.splitn(3, "+++").collect();
-
-                    if parts.len() >= 3 {
-                        let toml_content = parts[1];
-                        let markdown_content = parts[2].trim().to_string();
-
-                        match toml_edit::de::from_str::<super::FolderConfig>(toml_content) {
-                            Ok(config) => {
-                                return Some(super::FolderMetadata {
-                                    config,
-                                    description_markdown: markdown_content,
-                                });
-                            }
-                            Err(e) => {
-                                debug!("Failed to parse folder TOML config: {}", e);
-                            }
-                        }
-                    }
-                }
-
-                // No TOML front matter, treat entire content as markdown
-                Some(super::FolderMetadata {
-                    config: super::FolderConfig {
-                        astro: false,
-                        hidden: false,
-                        hidden_images: vec![],
-                        permissions: Default::default(),
-                        grid_mode: None,
-                        max_columns: None,
-                        sort_order: None,
-                        sort_direction: None,
-                        custom_order: vec![],
-                    },
-                    description_markdown: content,
-                })
-            }
-            Err(_) => None,
-        }
-    }
-
     pub(crate) async fn get_image_metadata_cached(
         &self,
         relative_path: &str,

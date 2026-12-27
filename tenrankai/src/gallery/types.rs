@@ -376,7 +376,7 @@ impl std::fmt::Display for SortDirection {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct FolderConfig {
     #[serde(default)]
     pub hidden: bool,

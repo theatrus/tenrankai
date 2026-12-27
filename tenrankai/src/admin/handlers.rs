@@ -2107,24 +2107,27 @@ pub async fn update_folder_permissions(
         folder_path
     };
 
-    // Build the _folder.md content with TOML frontmatter
-    let mut toml_content = toml_edit::DocumentMut::new();
-
-    toml_content["hidden"] = toml_edit::value(request.hidden);
-
-    // Add hidden_images array if non-empty
-    if !request.hidden_images.is_empty() {
-        let hidden_images_array: toml_edit::Array = request
-            .hidden_images
-            .iter()
-            .map(|img| toml_edit::Value::from(img.clone()))
-            .collect();
-        toml_content["hidden_images"] = toml_edit::value(hidden_images_array);
+    let mut file = gallery_obj.read_folder_file(&folder_path).await?;
+    let toml_content = &mut file.settings;
+    for key in [
+        "permissions",
+        "grid_mode",
+        "max_columns",
+        "sort_order",
+        "sort_direction",
+        "custom_order",
+    ] {
+        toml_content.remove(key);
     }
+    toml_content["hidden"] = toml_edit::value(request.hidden);
 
     // Build permissions section
     let mut permissions_table = toml_edit::Table::new();
 
+    if !request.permissions.site_admins.is_empty() {
+        let site_admins: toml_edit::Array = request.permissions.site_admins.iter().collect();
+        permissions_table["site_admins"] = toml_edit::value(site_admins);
+    }
     if let Some(ref public_role) = request.permissions.public_role {
         permissions_table["public_role"] = toml_edit::value(public_role.clone());
     }
@@ -2138,92 +2141,18 @@ pub async fn update_folder_permissions(
         let mut roles_table = toml_edit::Table::new();
         for (role_name, role) in &request.permissions.roles {
             let mut role_table = toml_edit::Table::new();
+            role_table["name"] = toml_edit::value(role_name);
             if let Some(ref inherits) = role.inherits {
                 role_table["inherits"] = toml_edit::value(inherits.clone());
             }
 
-            // Build permissions inline table
             let mut perms_table = toml_edit::InlineTable::new();
-            if role.permissions.can_view {
-                perms_table.insert("can_view", true.into());
-            }
-            if role.permissions.can_see_hidden {
-                perms_table.insert("can_see_hidden", true.into());
-            }
-            if role.permissions.can_see_technical_details {
-                perms_table.insert("can_see_technical_details", true.into());
-            }
-            if role.permissions.can_see_exact_dates {
-                perms_table.insert("can_see_exact_dates", true.into());
-            }
-            if role.permissions.can_see_location {
-                perms_table.insert("can_see_location", true.into());
-            }
-            if role.permissions.can_download_medium {
-                perms_table.insert("can_download_medium", true.into());
-            }
-            if role.permissions.can_download_large {
-                perms_table.insert("can_download_large", true.into());
-            }
-            if role.permissions.can_download_original {
-                perms_table.insert("can_download_original", true.into());
-            }
-            if role.permissions.can_download_gallery {
-                perms_table.insert("can_download_gallery", true.into());
-            }
-            if role.permissions.can_download_raw {
-                perms_table.insert("can_download_raw", true.into());
-            }
-            if role.permissions.can_see_versions {
-                perms_table.insert("can_see_versions", true.into());
-            }
-            if role.permissions.can_read_metadata {
-                perms_table.insert("can_read_metadata", true.into());
-            }
-            if role.permissions.can_edit_content {
-                perms_table.insert("can_edit_content", true.into());
-            }
-            if role.permissions.can_add_comments {
-                perms_table.insert("can_add_comments", true.into());
-            }
-            if role.permissions.can_edit_own_comments {
-                perms_table.insert("can_edit_own_comments", true.into());
-            }
-            if role.permissions.can_delete_own_comments {
-                perms_table.insert("can_delete_own_comments", true.into());
-            }
-            if role.permissions.can_edit_any_comments {
-                perms_table.insert("can_edit_any_comments", true.into());
-            }
-            if role.permissions.can_delete_any_comments {
-                perms_table.insert("can_delete_any_comments", true.into());
-            }
-            if role.permissions.can_set_picks {
-                perms_table.insert("can_set_picks", true.into());
-            }
-            if role.permissions.can_add_tags {
-                perms_table.insert("can_add_tags", true.into());
-            }
-            if role.permissions.can_see_tags {
-                perms_table.insert("can_see_tags", true.into());
-            }
-            if role.permissions.can_use_zoom {
-                perms_table.insert("can_use_zoom", true.into());
-            }
-            if role.permissions.can_use_tile_zoom {
-                perms_table.insert("can_use_tile_zoom", true.into());
-            }
-            if role.permissions.can_analyze_images {
-                perms_table.insert("can_analyze_images", true.into());
-            }
-            if role.permissions.can_see_ai_analysis {
-                perms_table.insert("can_see_ai_analysis", true.into());
-            }
-            if role.permissions.can_see_ai_alt_text {
-                perms_table.insert("can_see_ai_alt_text", true.into());
-            }
-            if role.permissions.owner_access {
-                perms_table.insert("owner_access", true.into());
+            let permissions = serde_json::to_value(&role.permissions)
+                .map_err(|e| AdminError::Internal(e.to_string()))?;
+            for (permission, granted) in permissions.as_object().into_iter().flatten() {
+                if granted == true {
+                    perms_table.insert(permission, true.into());
+                }
             }
 
             role_table["permissions"] = toml_edit::value(perms_table);
@@ -2293,28 +2222,12 @@ pub async fn update_folder_permissions(
         }
     }
 
-    // Build the full _folder.md content
-    let toml_str = toml_content.to_string();
-    let content = if toml_str.trim().is_empty() && request.description.is_empty() {
-        String::new()
-    } else if toml_str.trim().is_empty() {
-        request.description.clone()
-    } else {
-        format!("+++\n{}+++\n{}", toml_str, request.description)
-    };
-
-    // Write the _folder.md file
-    let folder_md_path = if folder_path.is_empty() {
-        "_folder.md".to_string()
-    } else {
-        format!("{}/_folder.md", folder_path)
-    };
-
-    gallery_obj
-        .source_storage()
-        .write(&folder_md_path, bytes::Bytes::from(content))
-        .await
-        .map_err(|e| AdminError::Internal(format!("Failed to write _folder.md: {}", e)))?;
+    if let Some(hidden_images) = &request.hidden_images {
+        file.set_list("hidden_images", hidden_images);
+    }
+    file.description = request.description.clone();
+    let hidden_images = file.config().map_err(AdminError::BadRequest)?.hidden_images;
+    gallery_obj.write_folder_file(&folder_path, &file).await?;
 
     // Refresh the folder cache to pick up changes
     gallery_obj
@@ -2324,7 +2237,7 @@ pub async fn update_folder_permissions(
 
     Ok(Json(FolderPermissionsResponse {
         hidden: request.hidden,
-        hidden_images: request.hidden_images,
+        hidden_images,
         permissions: request.permissions,
         description: request.description,
         grid_mode: request.grid_mode,
@@ -2453,37 +2366,8 @@ pub async fn update_sort_order(
         folder_path
     };
 
-    let folder_md_path = if folder_path.is_empty() {
-        "_folder.md".to_string()
-    } else {
-        format!("{}/_folder.md", folder_path)
-    };
-
-    let existing_content = gallery_obj
-        .source_storage()
-        .read_to_string(&folder_md_path)
-        .await
-        .ok();
-
-    let (mut toml_doc, markdown_content) = if let Some(ref content) = existing_content
-        && content.trim_start().starts_with("+++")
-    {
-        let parts: Vec<&str> = content.splitn(3, "+++").collect();
-        if parts.len() >= 3 {
-            let doc = parts[1]
-                .parse::<toml_edit::DocumentMut>()
-                .unwrap_or_default();
-            let md = parts[2].trim().to_string();
-            (doc, md)
-        } else {
-            (toml_edit::DocumentMut::new(), String::new())
-        }
-    } else {
-        (
-            toml_edit::DocumentMut::new(),
-            existing_content.unwrap_or_default(),
-        )
-    };
+    let mut file = gallery_obj.read_folder_file(&folder_path).await?;
+    let toml_doc = &mut file.settings;
 
     let custom_order = match &request.custom_order_ids {
         Some(ids) => gallery_obj
@@ -2518,32 +2402,8 @@ pub async fn update_sort_order(
         toml_doc["sort_direction"] = toml_edit::value(sort_direction.to_string());
     }
 
-    if custom_order.is_empty() {
-        toml_doc.remove("custom_order");
-    } else {
-        let custom_array: toml_edit::Array = custom_order
-            .iter()
-            .map(|img| toml_edit::Value::from(img.clone()))
-            .collect();
-        toml_doc["custom_order"] = toml_edit::value(custom_array);
-    }
-
-    let toml_str = toml_doc.to_string();
-    let content = if toml_str.trim().is_empty() && markdown_content.is_empty() {
-        String::new()
-    } else if toml_str.trim().is_empty() {
-        markdown_content
-    } else if markdown_content.is_empty() {
-        format!("+++\n{}+++\n", toml_str)
-    } else {
-        format!("+++\n{}+++\n{}", toml_str, markdown_content)
-    };
-
-    gallery_obj
-        .source_storage()
-        .write(&folder_md_path, bytes::Bytes::from(content))
-        .await
-        .map_err(|e| AdminError::Internal(format!("Failed to write _folder.md: {}", e)))?;
+    file.set_list("custom_order", &custom_order);
+    gallery_obj.write_folder_file(&folder_path, &file).await?;
 
     gallery_obj
         .refresh_single_folder_cache(&folder_path)
@@ -2718,288 +2578,10 @@ pub async fn share_folder(
         }
     };
 
-    // Add user to folder's user_roles
-    // Read current folder metadata
-    let current_metadata = gallery_obj.read_folder_metadata_full(&folder_path).await;
-
-    let (
-        hidden,
-        hidden_images,
-        mut permissions,
-        description,
-        existing_grid_mode,
-        existing_max_columns,
-        existing_sort_order,
-        existing_sort_direction,
-        existing_custom_order,
-    ) = match current_metadata {
-        Some(meta) => {
-            let perms = &meta.config.permissions;
-            (
-                meta.config.hidden,
-                meta.config.hidden_images.clone(),
-                PermissionConfigDto {
-                    site_admins: perms.site_admins.clone(),
-                    public_role: perms.public_role.clone(),
-                    default_authenticated_role: perms.default_authenticated_role.clone(),
-                    roles: perms
-                        .roles
-                        .iter()
-                        .map(|(name, role)| {
-                            (
-                                name.clone(),
-                                RoleDto {
-                                    name: name.clone(),
-                                    permissions: RolePermissionsDto::from(&role.permissions),
-                                    inherits: role.inherits.clone(),
-                                    is_builtin: false,
-                                },
-                            )
-                        })
-                        .collect(),
-                    user_roles: perms
-                        .user_roles
-                        .iter()
-                        .map(|user_role| UserRoleAssignment {
-                            username: user_role.username.clone(),
-                            roles: user_role.roles.clone(),
-                        })
-                        .collect(),
-                },
-                meta.description_markdown,
-                meta.config.grid_mode,
-                meta.config.max_columns,
-                meta.config.sort_order,
-                meta.config.sort_direction,
-                meta.config.custom_order,
-            )
-        }
-        None => (
-            false,
-            vec![],
-            PermissionConfigDto {
-                site_admins: Vec::new(),
-                public_role: None,
-                default_authenticated_role: None,
-                roles: std::collections::HashMap::new(),
-                user_roles: vec![],
-            },
-            String::new(),
-            None,
-            None,
-            None,
-            None,
-            vec![],
-        ),
-    };
-
-    // Update or add user role assignment
-    let mut found = false;
-    for assignment in &mut permissions.user_roles {
-        if assignment.username == username {
-            if !assignment.roles.contains(&request.role) {
-                assignment.roles.push(request.role.clone());
-            }
-            found = true;
-            break;
-        }
-    }
-    if !found {
-        permissions.user_roles.push(UserRoleAssignment {
-            username: username.clone(),
-            roles: vec![request.role.clone()],
-        });
-    }
-
-    // Write updated _folder.md
-    let update_request = UpdateFolderPermissionsRequest {
-        hidden,
-        hidden_images,
-        permissions: permissions.clone(),
-        description,
-        grid_mode: existing_grid_mode,
-        max_columns: existing_max_columns,
-        sort_order: existing_sort_order,
-        sort_direction: existing_sort_direction,
-        custom_order: if existing_custom_order.is_empty() {
-            None
-        } else {
-            Some(existing_custom_order)
-        },
-    };
-
-    // Build the _folder.md content (reuse logic from update_folder_permissions)
-    let mut toml_content = toml_edit::DocumentMut::new();
-
-    toml_content["hidden"] = toml_edit::value(update_request.hidden);
-
-    let mut permissions_table = toml_edit::Table::new();
-
-    if let Some(ref public_role) = update_request.permissions.public_role {
-        permissions_table["public_role"] = toml_edit::value(public_role.clone());
-    }
-    if let Some(ref default_auth_role) = update_request.permissions.default_authenticated_role {
-        permissions_table["default_authenticated_role"] =
-            toml_edit::value(default_auth_role.clone());
-    }
-
-    // Add roles
-    if !update_request.permissions.roles.is_empty() {
-        let mut roles_table = toml_edit::Table::new();
-        for (role_name, role) in &update_request.permissions.roles {
-            let mut role_table = toml_edit::Table::new();
-            if let Some(ref inherits) = role.inherits {
-                role_table["inherits"] = toml_edit::value(inherits.clone());
-            }
-
-            let mut perms_table = toml_edit::InlineTable::new();
-            if role.permissions.can_view {
-                perms_table.insert("can_view", true.into());
-            }
-            if role.permissions.can_see_technical_details {
-                perms_table.insert("can_see_technical_details", true.into());
-            }
-            if role.permissions.can_see_exact_dates {
-                perms_table.insert("can_see_exact_dates", true.into());
-            }
-            if role.permissions.can_see_location {
-                perms_table.insert("can_see_location", true.into());
-            }
-            if role.permissions.can_download_medium {
-                perms_table.insert("can_download_medium", true.into());
-            }
-            if role.permissions.can_download_large {
-                perms_table.insert("can_download_large", true.into());
-            }
-            if role.permissions.can_download_original {
-                perms_table.insert("can_download_original", true.into());
-            }
-            if role.permissions.can_download_gallery {
-                perms_table.insert("can_download_gallery", true.into());
-            }
-            if role.permissions.can_download_raw {
-                perms_table.insert("can_download_raw", true.into());
-            }
-            if role.permissions.can_see_versions {
-                perms_table.insert("can_see_versions", true.into());
-            }
-            if role.permissions.can_read_metadata {
-                perms_table.insert("can_read_metadata", true.into());
-            }
-            if role.permissions.can_edit_content {
-                perms_table.insert("can_edit_content", true.into());
-            }
-            if role.permissions.can_add_comments {
-                perms_table.insert("can_add_comments", true.into());
-            }
-            if role.permissions.can_edit_own_comments {
-                perms_table.insert("can_edit_own_comments", true.into());
-            }
-            if role.permissions.can_delete_own_comments {
-                perms_table.insert("can_delete_own_comments", true.into());
-            }
-            if role.permissions.can_edit_any_comments {
-                perms_table.insert("can_edit_any_comments", true.into());
-            }
-            if role.permissions.can_delete_any_comments {
-                perms_table.insert("can_delete_any_comments", true.into());
-            }
-            if role.permissions.can_set_picks {
-                perms_table.insert("can_set_picks", true.into());
-            }
-            if role.permissions.can_add_tags {
-                perms_table.insert("can_add_tags", true.into());
-            }
-            if role.permissions.can_see_tags {
-                perms_table.insert("can_see_tags", true.into());
-            }
-            if role.permissions.can_use_zoom {
-                perms_table.insert("can_use_zoom", true.into());
-            }
-            if role.permissions.can_use_tile_zoom {
-                perms_table.insert("can_use_tile_zoom", true.into());
-            }
-            if role.permissions.can_analyze_images {
-                perms_table.insert("can_analyze_images", true.into());
-            }
-            if role.permissions.can_see_ai_analysis {
-                perms_table.insert("can_see_ai_analysis", true.into());
-            }
-            if role.permissions.can_see_ai_alt_text {
-                perms_table.insert("can_see_ai_alt_text", true.into());
-            }
-            if role.permissions.owner_access {
-                perms_table.insert("owner_access", true.into());
-            }
-
-            role_table["permissions"] = toml_edit::value(perms_table);
-            roles_table[role_name] = toml_edit::Item::Table(role_table);
-        }
-        permissions_table["roles"] = toml_edit::Item::Table(roles_table);
-    }
-
-    // Add user_roles as array of tables: [[permissions.user_roles]]
-    if !update_request.permissions.user_roles.is_empty() {
-        let mut user_roles_array = toml_edit::ArrayOfTables::new();
-        for assignment in &update_request.permissions.user_roles {
-            let mut user_role_table = toml_edit::Table::new();
-            user_role_table["username"] = toml_edit::value(assignment.username.clone());
-            let roles_array: toml_edit::Array = assignment
-                .roles
-                .iter()
-                .map(|r| toml_edit::Value::from(r.clone()))
-                .collect();
-            user_role_table["roles"] = toml_edit::value(roles_array);
-            user_roles_array.push(user_role_table);
-        }
-        permissions_table["user_roles"] = toml_edit::Item::ArrayOfTables(user_roles_array);
-    }
-
-    if !permissions_table.is_empty() {
-        toml_content["permissions"] = toml_edit::Item::Table(permissions_table);
-    }
-
-    if let Some(ref so) = update_request.sort_order
-        && *so != SortOrder::CaptureTime
-    {
-        toml_content["sort_order"] = toml_edit::value(so.to_string());
-    }
-    if let Some(ref sd) = update_request.sort_direction
-        && *sd != SortDirection::Asc
-    {
-        toml_content["sort_direction"] = toml_edit::value(sd.to_string());
-    }
-    if let Some(ref co) = update_request.custom_order
-        && !co.is_empty()
-    {
-        let custom_array: toml_edit::Array = co
-            .iter()
-            .map(|img| toml_edit::Value::from(img.clone()))
-            .collect();
-        toml_content["custom_order"] = toml_edit::value(custom_array);
-    }
-
-    let toml_str = toml_content.to_string();
-    let content = if toml_str.trim().is_empty() && update_request.description.is_empty() {
-        String::new()
-    } else if toml_str.trim().is_empty() {
-        update_request.description.clone()
-    } else {
-        format!("+++\n{}+++\n{}", toml_str, update_request.description)
-    };
-
-    // Write the _folder.md file
-    let folder_md_path = if folder_path.is_empty() {
-        "_folder.md".to_string()
-    } else {
-        format!("{}/_folder.md", folder_path)
-    };
-
-    gallery_obj
-        .source_storage()
-        .write(&folder_md_path, bytes::Bytes::from(content))
-        .await
-        .map_err(|e| AdminError::Internal(format!("Failed to write _folder.md: {}", e)))?;
+    let mut file = gallery_obj.read_folder_file(&folder_path).await?;
+    file.add_user_role(&username, &request.role)
+        .map_err(AdminError::BadRequest)?;
+    gallery_obj.write_folder_file(&folder_path, &file).await?;
 
     // Refresh the folder cache
     gallery_obj
@@ -3259,8 +2841,7 @@ pub async fn hide_gallery_images(
         folder_path
     };
 
-    // Get current folder metadata
-    let current_metadata = gallery_obj.read_folder_metadata_full(&folder_path).await;
+    let mut file = gallery_obj.read_folder_file(&folder_path).await?;
 
     // Resolve URL paths through the indexer and extract actual filenames
     // This handles unique_id indexing where URL has "3f601x" but file is "CRW_1978.jpg"
@@ -3285,10 +2866,7 @@ pub async fn hide_gallery_images(
     };
 
     // Build the updated hidden_images list
-    let mut hidden_images: Vec<String> = current_metadata
-        .as_ref()
-        .map(|m| m.config.hidden_images.clone())
-        .unwrap_or_default();
+    let mut hidden_images = file.config().map_err(AdminError::BadRequest)?.hidden_images;
 
     if request.hide {
         // Add to hidden list using actual filenames
@@ -3302,204 +2880,8 @@ pub async fn hide_gallery_images(
         hidden_images.retain(|f| !filenames.contains(f));
     }
 
-    let (
-        hidden,
-        permissions,
-        description,
-        existing_grid_mode,
-        existing_max_columns,
-        existing_sort_order,
-        existing_sort_direction,
-        existing_custom_order,
-    ) = match &current_metadata {
-        Some(meta) => {
-            let perms = &meta.config.permissions;
-            (
-                meta.config.hidden,
-                PermissionConfigDto {
-                    site_admins: perms.site_admins.clone(),
-                    public_role: perms.public_role.clone(),
-                    default_authenticated_role: perms.default_authenticated_role.clone(),
-                    roles: perms
-                        .roles
-                        .iter()
-                        .map(|(name, role)| {
-                            (
-                                name.clone(),
-                                RoleDto {
-                                    name: name.clone(),
-                                    permissions: RolePermissionsDto::from(&role.permissions),
-                                    inherits: role.inherits.clone(),
-                                    is_builtin: false,
-                                },
-                            )
-                        })
-                        .collect(),
-                    user_roles: perms
-                        .user_roles
-                        .iter()
-                        .map(|user_role| UserRoleAssignment {
-                            username: user_role.username.clone(),
-                            roles: user_role.roles.clone(),
-                        })
-                        .collect(),
-                },
-                meta.description_markdown.clone(),
-                meta.config.grid_mode.clone(),
-                meta.config.max_columns,
-                meta.config.sort_order,
-                meta.config.sort_direction,
-                meta.config.custom_order.clone(),
-            )
-        }
-        None => (
-            false,
-            PermissionConfigDto {
-                site_admins: Vec::new(),
-                public_role: None,
-                default_authenticated_role: None,
-                roles: std::collections::HashMap::new(),
-                user_roles: vec![],
-            },
-            String::new(),
-            None,
-            None,
-            None,
-            None,
-            vec![],
-        ),
-    };
-
-    let update_request = UpdateFolderPermissionsRequest {
-        hidden,
-        hidden_images: hidden_images.clone(),
-        permissions,
-        description,
-        grid_mode: existing_grid_mode,
-        max_columns: existing_max_columns,
-        sort_order: existing_sort_order,
-        sort_direction: existing_sort_direction,
-        custom_order: if existing_custom_order.is_empty() {
-            None
-        } else {
-            Some(existing_custom_order)
-        },
-    };
-
-    // Build the TOML content
-    let mut toml_content = toml_edit::DocumentMut::new();
-    toml_content["hidden"] = toml_edit::value(update_request.hidden);
-
-    // Add hidden_images array if non-empty
-    if !update_request.hidden_images.is_empty() {
-        let hidden_images_array: toml_edit::Array = update_request
-            .hidden_images
-            .iter()
-            .map(|img| toml_edit::Value::from(img.clone()))
-            .collect();
-        toml_content["hidden_images"] = toml_edit::value(hidden_images_array);
-    }
-
-    // Build permissions section
-    let mut permissions_table = toml_edit::Table::new();
-
-    if let Some(ref public_role) = update_request.permissions.public_role {
-        permissions_table["public_role"] = toml_edit::value(public_role.clone());
-    }
-    if let Some(ref default_auth_role) = update_request.permissions.default_authenticated_role {
-        permissions_table["default_authenticated_role"] =
-            toml_edit::value(default_auth_role.clone());
-    }
-
-    // Add roles if any
-    if !update_request.permissions.roles.is_empty() {
-        let mut roles_table = toml_edit::Table::new();
-        for (role_name, role) in &update_request.permissions.roles {
-            let mut role_table = toml_edit::Table::new();
-            if let Some(ref inherits) = role.inherits {
-                role_table["inherits"] = toml_edit::value(inherits.clone());
-            }
-
-            let mut perms_table = toml_edit::InlineTable::new();
-            if role.permissions.can_view {
-                perms_table.insert("can_view", true.into());
-            }
-            if role.permissions.can_see_hidden {
-                perms_table.insert("can_see_hidden", true.into());
-            }
-            if role.permissions.owner_access {
-                perms_table.insert("owner_access", true.into());
-            }
-
-            role_table["permissions"] = toml_edit::value(perms_table);
-            roles_table[role_name] = toml_edit::Item::Table(role_table);
-        }
-        permissions_table["roles"] = toml_edit::Item::Table(roles_table);
-    }
-
-    // Add user_roles if any
-    if !update_request.permissions.user_roles.is_empty() {
-        let mut user_roles_array = toml_edit::ArrayOfTables::new();
-        for assignment in &update_request.permissions.user_roles {
-            let mut user_role_table = toml_edit::Table::new();
-            user_role_table["username"] = toml_edit::value(assignment.username.clone());
-            let roles_array: toml_edit::Array = assignment
-                .roles
-                .iter()
-                .map(|r| toml_edit::Value::from(r.clone()))
-                .collect();
-            user_role_table["roles"] = toml_edit::value(roles_array);
-            user_roles_array.push(user_role_table);
-        }
-        permissions_table["user_roles"] = toml_edit::Item::ArrayOfTables(user_roles_array);
-    }
-
-    if !permissions_table.is_empty() {
-        toml_content["permissions"] = toml_edit::Item::Table(permissions_table);
-    }
-
-    if let Some(ref so) = update_request.sort_order
-        && *so != SortOrder::CaptureTime
-    {
-        toml_content["sort_order"] = toml_edit::value(so.to_string());
-    }
-    if let Some(ref sd) = update_request.sort_direction
-        && *sd != SortDirection::Asc
-    {
-        toml_content["sort_direction"] = toml_edit::value(sd.to_string());
-    }
-    if let Some(ref co) = update_request.custom_order
-        && !co.is_empty()
-    {
-        let custom_array: toml_edit::Array = co
-            .iter()
-            .map(|img| toml_edit::Value::from(img.clone()))
-            .collect();
-        toml_content["custom_order"] = toml_edit::value(custom_array);
-    }
-
-    // Build the full _folder.md content
-    let toml_str = toml_content.to_string();
-    let content = if toml_str.trim().is_empty() && update_request.description.is_empty() {
-        String::new()
-    } else if toml_str.trim().is_empty() {
-        update_request.description.clone()
-    } else {
-        format!("+++\n{}+++\n{}", toml_str, update_request.description)
-    };
-
-    // Write the _folder.md file
-    let folder_md_path = if folder_path.is_empty() {
-        "_folder.md".to_string()
-    } else {
-        format!("{}/_folder.md", folder_path)
-    };
-
-    gallery_obj
-        .source_storage()
-        .write(&folder_md_path, bytes::Bytes::from(content))
-        .await
-        .map_err(|e| AdminError::Internal(format!("Failed to write _folder.md: {}", e)))?;
+    file.set_list("hidden_images", &hidden_images);
+    gallery_obj.write_folder_file(&folder_path, &file).await?;
 
     // Refresh the folder cache
     gallery_obj
@@ -4501,108 +3883,9 @@ async fn update_folder_hidden_images(
     folder_path: &str,
     hidden_images: &[String],
 ) -> Result<(), AdminError> {
-    // Read current metadata
-    let current_metadata = gallery.read_folder_metadata_full(folder_path).await;
-
-    let (hidden, permissions, description) = match &current_metadata {
-        Some(meta) => {
-            let perms = &meta.config.permissions;
-            (
-                meta.config.hidden,
-                PermissionConfigDto {
-                    site_admins: perms.site_admins.clone(),
-                    public_role: perms.public_role.clone(),
-                    default_authenticated_role: perms.default_authenticated_role.clone(),
-                    roles: perms
-                        .roles
-                        .iter()
-                        .map(|(name, role)| {
-                            (
-                                name.clone(),
-                                RoleDto {
-                                    name: name.clone(),
-                                    permissions: RolePermissionsDto::from(&role.permissions),
-                                    inherits: role.inherits.clone(),
-                                    is_builtin: false,
-                                },
-                            )
-                        })
-                        .collect(),
-                    user_roles: perms
-                        .user_roles
-                        .iter()
-                        .map(|ur| UserRoleAssignment {
-                            username: ur.username.clone(),
-                            roles: ur.roles.clone(),
-                        })
-                        .collect(),
-                },
-                meta.description_markdown.clone(),
-            )
-        }
-        None => (
-            false,
-            PermissionConfigDto {
-                site_admins: Vec::new(),
-                public_role: None,
-                default_authenticated_role: None,
-                roles: std::collections::HashMap::new(),
-                user_roles: vec![],
-            },
-            String::new(),
-        ),
-    };
-
-    // Build TOML content
-    let mut toml_content = toml_edit::DocumentMut::new();
-    toml_content["hidden"] = toml_edit::value(hidden);
-
-    // Add hidden_images array
-    if !hidden_images.is_empty() {
-        let hidden_images_array: toml_edit::Array = hidden_images
-            .iter()
-            .map(|img| toml_edit::Value::from(img.clone()))
-            .collect();
-        toml_content["hidden_images"] = toml_edit::value(hidden_images_array);
-    }
-
-    // Add permissions section if non-empty
-    let mut permissions_table = toml_edit::Table::new();
-    if let Some(ref public_role) = permissions.public_role {
-        permissions_table["public_role"] = toml_edit::value(public_role.clone());
-    }
-    if let Some(ref default_authenticated_role) = permissions.default_authenticated_role {
-        permissions_table["default_authenticated_role"] =
-            toml_edit::value(default_authenticated_role.clone());
-    }
-    if !permissions_table.is_empty() {
-        toml_content["permissions"] = toml_edit::Item::Table(permissions_table);
-    }
-
-    // Build full content
-    let toml_str = toml_content.to_string();
-    let content = if toml_str.trim().is_empty() && description.is_empty() {
-        String::new()
-    } else if toml_str.trim().is_empty() {
-        description
-    } else {
-        format!("+++\n{}+++\n{}", toml_str, description)
-    };
-
-    // Determine file path
-    let folder_md_path = if folder_path.is_empty() {
-        "_folder.md".to_string()
-    } else {
-        format!("{}/_folder.md", folder_path)
-    };
-
-    // Write file
-    gallery
-        .source_storage()
-        .write(&folder_md_path, bytes::Bytes::from(content))
-        .await
-        .map_err(|e| AdminError::Internal(format!("Failed to write _folder.md: {}", e)))?;
-
+    let mut file = gallery.read_folder_file(folder_path).await?;
+    file.set_list("hidden_images", hidden_images);
+    gallery.write_folder_file(folder_path, &file).await?;
     Ok(())
 }
 
