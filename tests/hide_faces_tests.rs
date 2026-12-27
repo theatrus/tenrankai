@@ -26,6 +26,7 @@ async fn server(directory: &TempDir, hide_faces: Option<HideFaces>) -> TestServe
     let photos = directory.path().join("photos");
     std::fs::create_dir_all(photos.join("album")).unwrap();
     std::fs::write(photos.join("album/face.jpg"), FACE).unwrap();
+    std::fs::write(photos.join("face.jpg"), FACE).unwrap();
     let users = directory.path().join("users.toml");
     std::fs::write(&users, "[users.owner]\nemail = \"owner@example.com\"\n").unwrap();
     let role = |name: &str, owner_access| {
@@ -160,8 +161,10 @@ async fn no_route_shows_a_visitor_the_face() {
         .count();
     assert!(differing > 100, "{differing}");
 
-    let original = server.get("/gallery/image/album/face.jpg").await;
-    assert_ne!(original.as_bytes().as_ref(), FACE);
+    for image in ["album/face.jpg", "face.jpg"] {
+        let original = server.get(&format!("/gallery/image/{image}")).await;
+        assert_ne!(original.as_bytes().as_ref(), FACE, "{image}");
+    }
     for path in [FACES, UNCOVERED] {
         assert_eq!(server.get(path).await.status_code(), StatusCode::FORBIDDEN);
     }

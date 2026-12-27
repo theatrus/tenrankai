@@ -364,8 +364,10 @@ pub async fn resolve_permissions_for_path(
     )?;
 
     let permissions = if path.is_empty() {
-        PermissionResolver::new(&gallery.config.permissions, None)
-            .resolve_user_permissions(username)?
+        gallery.limit_permissions(
+            PermissionResolver::new(&gallery.config.permissions, None)
+                .resolve_user_permissions(username)?,
+        )
     } else {
         gallery.resolve_folder_permissions(path, username).await?
     };
