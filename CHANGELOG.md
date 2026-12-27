@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Store tags in lower case, without spaces around them or repeats, also when they are set through the API.
 - Add the gallery setting `find_duplicates`, which looks for images that are in the gallery more than once. A new admin page shows them side by side, to keep them all or to delete some after moving their captions, tags and comments to the one that stays.
 - Add the gallery setting `hide_faces`, which covers the faces in all images of a gallery. A folder can have its own `hide_faces` in `_folder.md`, for the folders below it too. The server finds them itself, with a small model that comes with it. Owners can see the originals and correct each image on its page, and `check_first` shows an image only after an owner has checked it.
-- Add the gallery setting `search`, which adds a search box to the pages of a gallery. It finds images by tag, AI keyword, caption, file name and folder title, and only by what the person may see.
+- Add the gallery setting `search`, which adds a search box to the pages of a gallery. It finds images by tag, AI keyword, caption, file name and folder title, and only by what the person may see. In a folder it searches that folder and the ones below it. The results say how many matches there are and in which folders.
 - Escape the data in gallery and image pages, so that a tag or comment can't run a script in them.
 - Keep all settings of a folder when the admin area changes one of them.
 - Close a folder to visitors when its `_folder.md` has an error, and log the error. The server ignored such a file.

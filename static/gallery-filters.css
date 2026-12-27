@@ -40,6 +40,17 @@
     font-size: 0.9rem;
 }
 
+.search-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    margin-bottom: var(--spacing-lg);
+}
+
+.search-links a {
+    text-decoration: none;
+}
+
 #gallery-filter-mount {
     flex-shrink: 0;
 }
@@ -141,6 +152,10 @@
         justify-content: space-between;
         padding-left: var(--spacing-md);
         padding-right: var(--spacing-md);
+    }
+
+    .search-links {
+        padding: 0 var(--spacing-md);
     }
 
     .gallery-search,

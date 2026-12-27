@@ -7,6 +7,7 @@ cache_directory = "test"
 gallery_template = "modules/gallery.html.liquid"
 image_detail_template = "modules/image_detail.html.liquid"
 image_indexing = "filename"
+search = true
 metadata_cache_size = 1000
 
 jpeg_quality = 85

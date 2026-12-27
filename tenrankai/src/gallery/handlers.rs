@@ -197,6 +197,7 @@ pub async fn gallery_handler_for_named(
         "gallery_url": gallery_config.url_prefix,
         "gallery_path": path,
         "search_enabled": gallery_config.search,
+        "search_in": escape_html(&path),
         "breadcrumbs": breadcrumbs,
         "images": images,
         "items": items,
@@ -340,10 +341,9 @@ pub async fn tag_handler_for_named(
 
     let found = FoundImages {
         title: tag.clone(),
-        description: None,
         images,
         tag: Some(tag),
-        search: None,
+        ..Default::default()
     };
     render_found_images(&app_state, gallery, &gallery_name, &auth, found).await
 }
@@ -352,6 +352,9 @@ pub async fn tag_handler_for_named(
 pub struct SearchQuery {
     #[serde(default)]
     q: String,
+    /// The folder to search
+    #[serde(default, rename = "in")]
+    within: String,
 }
 
 /// Longer searches are cut off here, because each word takes time.
@@ -381,20 +384,51 @@ pub async fn search_handler_for_named(
     }
 
     let search: String = query.q.trim().chars().take(MAX_SEARCH_CHARS).collect();
-    let mut images = match gallery.search_images(&search, auth.username()).await {
-        Ok(images) => images,
+    let within = query.within.trim_matches('/');
+    let result = match gallery
+        .search_images(&search, within, auth.username())
+        .await
+    {
+        Ok(result) => result,
         Err(e) => {
             error!("Failed to search for '{}': {}", search, e);
             return ApiResponse::InternalServerError.into_response();
         }
     };
-    let description = (images.len() > MAX_FOUND_IMAGES).then(|| {
-        format!(
-            "The first {MAX_FOUND_IMAGES} of {} images. Add a word to find fewer.",
-            images.len()
-        )
-    });
+    let mut images = result.images;
+    let place = if result.within.is_empty() {
+        ""
+    } else {
+        " in this folder"
+    };
+    let description = match images.len() {
+        0 => None,
+        1 => Some(format!("1 match{place}")),
+        count if count > MAX_FOUND_IMAGES => Some(format!(
+            "The first {MAX_FOUND_IMAGES} of {count} matches{place}. Add a word to find fewer."
+        )),
+        count => Some(format!("{count} matches{place}")),
+    };
     images.truncate(MAX_FOUND_IMAGES);
+
+    let url = format!(
+        "{}/_search?q={}",
+        gallery.get_config().url_prefix,
+        urlencoding::encode(&search)
+    );
+    let mut links = Vec::new();
+    if !result.within.is_empty() {
+        links.push(SearchLink {
+            url: url.clone(),
+            title: "Whole gallery".to_string(),
+            count: result.total,
+        });
+    }
+    links.extend(result.folders.into_iter().map(|folder| SearchLink {
+        url: format!("{url}&amp;in={}", urlencoding::encode(&folder.path)),
+        title: escape_html(&folder.title),
+        count: folder.count,
+    }));
     let found = FoundImages {
         title: if search.is_empty() {
             "Search".to_string()
@@ -405,11 +439,22 @@ pub async fn search_handler_for_named(
         images,
         tag: None,
         search: Some(search),
+        within: result.within,
+        links,
     };
     render_found_images(&app_state, gallery, &gallery_name, &auth, found).await
 }
 
+/// The same search in another folder
+#[derive(serde::Serialize)]
+struct SearchLink {
+    url: String,
+    title: String,
+    count: usize,
+}
+
 /// Images from all over the gallery, for a page of their own
+#[derive(Default)]
 struct FoundImages {
     title: String,
     /// Plain text without anything that people typed
@@ -417,6 +462,9 @@ struct FoundImages {
     images: Vec<super::GalleryItem>,
     tag: Option<String>,
     search: Option<String>,
+    /// The folder that was searched after the ones above it, with titles
+    within: Vec<(String, String)>,
+    links: Vec<SearchLink>,
 }
 
 async fn render_found_images(
@@ -429,20 +477,22 @@ async fn render_found_images(
     let images = found.images;
     // Themes print titles as HTML
     let title = escape_html(&found.title);
-    let breadcrumbs = vec![
-        super::BreadcrumbItem {
-            name: "Gallery".to_string(),
-            display_name: "Gallery".to_string(),
-            path: String::new(),
-            is_current: false,
-        },
-        super::BreadcrumbItem {
-            name: title.clone(),
-            display_name: title.clone(),
-            path: String::new(),
-            is_current: true,
-        },
-    ];
+    let search_in = found
+        .within
+        .last()
+        .map(|(path, _)| escape_html(path))
+        .unwrap_or_default();
+    let crumb = |name: String, path: String, is_current| super::BreadcrumbItem {
+        display_name: name.clone(),
+        name,
+        path,
+        is_current,
+    };
+    let mut breadcrumbs = vec![crumb("Gallery".to_string(), String::new(), false)];
+    for (path, title) in found.within {
+        breadcrumbs.push(crumb(escape_html(&title), path, false));
+    }
+    breadcrumbs.push(crumb(title.clone(), String::new(), true));
     let config = gallery.get_config();
     let permissions = crate::permissions::RolePermissions {
         can_view: true,
@@ -479,6 +529,8 @@ async fn render_found_images(
         "gallery_url": config.url_prefix,
         "gallery_path": "",
         "search_enabled": config.search,
+        "search_in": search_in,
+        "search_links": (!found.links.is_empty()).then_some(found.links),
         "breadcrumbs": breadcrumbs,
         "images": images.clone(),
         "items": images,
