@@ -7,6 +7,7 @@ use tokio::runtime::Handle;
 use tracing::{debug, info};
 
 use super::types::{ImageSize, LoadedImage, OutputFormat};
+use crate::gallery::faces::{ChecksUsed, ImageLoader};
 
 impl Gallery {
     /// Process multiple variants of an image in a single batch
@@ -73,7 +74,7 @@ impl Gallery {
             let pregen_token = self.pregeneration_token.lock().await.clone();
             let shutdown_token = self.shutdown_token.clone();
             let cache_storage = self.cache_storage.clone();
-            let source_storage = self.source_storage.clone();
+            let loader = self.image_loader();
             let cache_path = self.cache_path.clone();
             let runtime_handle = Handle::current();
 
@@ -112,12 +113,10 @@ impl Gallery {
                         "Loading image for batch processing from storage: {}",
                         relative_path_owned
                     );
-                    let loaded_image = LoadedImage::load_from_storage(
-                        &source_storage,
-                        &relative_path_owned,
-                        &runtime_handle,
-                    )?;
+                    let (loaded_image, checks) =
+                        loader.load(&relative_path_owned, &runtime_handle)?;
                     let mut paths = Vec::new();
+                    let mut written = Vec::new();
 
                     let total_variants = variant_configs.len();
                     info!(
@@ -183,7 +182,15 @@ impl Gallery {
                             &runtime_handle,
                         )?;
                         paths.push(cache_path.join(&cache_filename));
+                        written.push(cache_filename);
                     }
+                    delete_if_outdated(
+                        &loader,
+                        &relative_path_owned,
+                        &checks,
+                        &written,
+                        &runtime_handle,
+                    )?;
 
                     debug!("Completed batch processing for {}", relative_path_owned);
                     runtime_handle.block_on(handle.complete());
@@ -309,7 +316,7 @@ impl Gallery {
             let jpeg_quality = self.config.jpeg_quality.unwrap_or(85);
             let webp_quality = self.config.webp_quality.unwrap_or(85.0);
             let cache_storage = self.cache_storage.clone();
-            let source_storage = self.source_storage.clone();
+            let loader = self.image_loader();
             let runtime_handle = Handle::current();
             let image_watermark = self.image_watermark.clone();
             let image_watermark_config = self.config.image_watermark.clone();
@@ -322,8 +329,8 @@ impl Gallery {
                 let _guard = _task_guard;
                 // Finish even if the request that started this is gone
                 let _permit = permit;
-                let data = process_image_from_storage(
-                    &source_storage,
+                let (data, checks) = process_image_from_storage(
+                    &loader,
                     &relative_path_owned,
                     dimensions,
                     output_format,
@@ -342,6 +349,13 @@ impl Gallery {
                     &cache_storage,
                     &cache_filename,
                     Bytes::from(data),
+                    &runtime_handle,
+                )?;
+                delete_if_outdated(
+                    &loader,
+                    &relative_path_owned,
+                    &checks,
+                    &[cache_filename],
                     &runtime_handle,
                 )?;
                 runtime_handle.block_on(handle.complete());
@@ -368,10 +382,9 @@ impl Gallery {
             .as_ref()
             .ok_or(GalleryError::InvalidPath)?
             .tile_size;
-        let cache_filename = crate::gallery::cache::generate_tile_cache_filename(
+        let cache_filename = self.tile_cache_filename(
             relative_path,
-            tile_x,
-            tile_y,
+            (tile_x, tile_y),
             tile_size,
             is_retina,
             output_format.extension(),
@@ -416,7 +429,7 @@ impl Gallery {
             let relative_path_owned = relative_path.to_string();
             let shutdown_flag = self.shutdown_flag.clone();
             let cache_storage = self.cache_storage.clone();
-            let source_storage = self.source_storage.clone();
+            let loader = self.image_loader();
             let runtime_handle = Handle::current();
 
             // Track this blocking task for graceful shutdown
@@ -428,7 +441,7 @@ impl Gallery {
                 // Finish even if the request that started this is gone
                 let _permit = permit;
                 process_all_tiles_from_storage(
-                    &source_storage,
+                    &loader,
                     &relative_path_owned,
                     tile_size,
                     output_format,
@@ -486,7 +499,7 @@ impl Gallery {
 /// Process and resize image from storage, returning encoded bytes
 #[allow(clippy::too_many_arguments)]
 fn process_image_from_storage(
-    source_storage: &DynStorage,
+    loader: &ImageLoader,
     relative_path: &str,
     dimensions: ImageSize,
     output_format: OutputFormat,
@@ -498,10 +511,9 @@ fn process_image_from_storage(
     runtime_handle: &Handle,
     image_watermark: Option<&tenrankai_image::ImageWatermark>,
     image_watermark_config: Option<&crate::config::ImageWatermarkConfig>,
-) -> Result<Vec<u8>, GalleryError> {
+) -> Result<(Vec<u8>, ChecksUsed), GalleryError> {
     // Load image with all metadata from storage
-    let mut loaded_image =
-        LoadedImage::load_from_storage(source_storage, relative_path, runtime_handle)?;
+    let (mut loaded_image, checks) = loader.load(relative_path, runtime_handle)?;
 
     // Resize the image (this also handles gain maps)
     loaded_image.resize(dimensions.width, dimensions.height)?;
@@ -521,12 +533,36 @@ fn process_image_from_storage(
     }
 
     // Encode in requested format (returns bytes)
-    loaded_image.encode(output_format, jpeg_quality, webp_quality)
+    let data = loaded_image.encode(output_format, jpeg_quality, webp_quality)?;
+    Ok((data, checks))
+}
+
+/// Delete files that were just written if an owner changed the faces to hide
+/// in the meantime.
+fn delete_if_outdated(
+    loader: &ImageLoader,
+    path: &str,
+    checks: &ChecksUsed,
+    written: &[String],
+    handle: &Handle,
+) -> Result<(), GalleryError> {
+    match loader.still_current(path, checks, handle) {
+        Ok(true) => Ok(()),
+        result => {
+            for filename in written {
+                loader.delete(filename, handle);
+            }
+            result?;
+            Err(GalleryError::ProcessingError(
+                "The faces to hide have changed".into(),
+            ))
+        }
+    }
 }
 
 /// Process all tiles for an image from storage, writing each tile to cache storage
 fn process_all_tiles_from_storage(
-    source_storage: &DynStorage,
+    loader: &ImageLoader,
     relative_path: &str,
     tile_size: u32,
     output_format: OutputFormat,
@@ -540,8 +576,7 @@ fn process_all_tiles_from_storage(
     );
 
     // Load image with all metadata preserved from storage
-    let mut loaded_image =
-        LoadedImage::load_from_storage(source_storage, relative_path, runtime_handle)?;
+    let (mut loaded_image, checks) = loader.load(relative_path, runtime_handle)?;
 
     let (img_width, img_height) = loaded_image.dimensions();
 
@@ -580,7 +615,7 @@ fn process_all_tiles_from_storage(
         grid_height
     );
 
-    let mut written_count = 0;
+    let mut written = Vec::new();
     let mut skipped_count = 0;
 
     // Generate all tiles for this image
@@ -589,9 +624,10 @@ fn process_all_tiles_from_storage(
         if shutdown_flag.load(std::sync::atomic::Ordering::Relaxed) {
             info!(
                 "Tile generation cancelled for {} after {} tiles written",
-                relative_path, written_count
+                relative_path,
+                written.len()
             );
-            return Ok(());
+            break;
         }
 
         for tile_x in 0..grid_width {
@@ -725,10 +761,9 @@ fn process_all_tiles_from_storage(
 
                 // Encode both regular and @2x versions of this tile
                 for is_retina in [false, true] {
-                    let cache_filename = crate::gallery::cache::generate_tile_cache_filename(
+                    let cache_filename = loader.tile_cache_filename(
                         relative_path,
-                        tile_x,
-                        tile_y,
+                        (tile_x, tile_y),
                         tile_size,
                         is_retina,
                         output_format.extension(),
@@ -755,16 +790,19 @@ fn process_all_tiles_from_storage(
                         Bytes::from(data),
                         runtime_handle,
                     )?;
-                    written_count += 1;
+                    written.push(cache_filename);
                 }
             }
         }
     }
 
-    if written_count > 0 {
+    delete_if_outdated(loader, relative_path, &checks, &written, runtime_handle)?;
+
+    if !written.is_empty() {
         info!(
             "Wrote {} tiles for image, skipped {} existing tiles",
-            written_count, skipped_count
+            written.len(),
+            skipped_count
         );
     } else if skipped_count > 0 {
         debug!("All {} tiles already exist for image", skipped_count);

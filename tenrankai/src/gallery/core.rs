@@ -1080,7 +1080,7 @@ impl Gallery {
             }
         }
 
-        resolve(config)
+        resolve(config).map(|permissions| self.limit_permissions(permissions))
     }
 
     async fn can_view_folder(&self, folder_path: &str, user: Option<&str>) -> bool {

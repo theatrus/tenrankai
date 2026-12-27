@@ -138,6 +138,30 @@ pub struct ImageUserMetadata {
     /// When AI analysis was performed
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai_analyzed_at: Option<DateTime<Utc>>,
+
+    /// The patches an owner chose for the versions of this image. Not for
+    /// visitors, so it stays out of the API.
+    #[serde(skip)]
+    pub face_checks: Vec<FaceCheck>,
+}
+
+/// The faces to hide in one image file, as an owner left them. They replace
+/// the ones that were found.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FaceCheck {
+    /// Of the image file: the boxes don't fit another one
+    pub sha256: String,
+    #[serde(default)]
+    pub faces: Vec<FaceBox>,
+}
+
+/// Fractions of the width and height of the upright image
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FaceBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
 /// A single comment in a discussion thread
@@ -263,6 +287,7 @@ impl ImageUserMetadata {
             && self.tags.is_empty()
             && self.ai_keywords.is_empty()
             && self.ai_alt_text.is_none()
+            && self.face_checks.is_empty()
     }
 
     /// Add a new comment to the thread

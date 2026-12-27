@@ -63,6 +63,16 @@ max_per_folder = 3
 # in the source directory.
 # find_duplicates = true
 
+# Optional: cover the faces in all images. The server finds them itself and sends
+# nothing to other services. It misses some, above all small, turned or partly
+# hidden faces, so look through the images: owners can correct each one on its
+# page. Only owners can download originals, and videos are left out.
+# style: "solid" (one colour, safest) or "mosaic" (large blocks)
+# check_first: show an image only after an owner has checked it
+# [hide_faces]
+# style = "solid"
+# check_first = false
+
 # Optional: New image threshold (days since modification)
 # new_threshold_days = 7
 

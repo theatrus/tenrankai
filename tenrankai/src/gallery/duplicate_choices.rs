@@ -135,13 +135,21 @@ fn merge_details(keep: &mut ImageUserMetadata, other: ImageUserMetadata) -> bool
     let more_comments = keep.comments.len() > before;
     keep.comments.sort_by_key(|comment| comment.created_at);
 
+    // For exact copies: a check belongs to the content of a file
+    let more_faces = !other.face_checks.is_empty();
+    for check in other.face_checks {
+        if keep.face_checks.iter().all(|c| c.sha256 != check.sha256) {
+            keep.face_checks.push(check);
+        }
+    }
+
     let highlight = other.highlighted && !keep.highlighted;
     keep.highlighted |= highlight;
     let pick = keep.pick_status.is_none() && other.pick_status.is_some();
     if pick {
         keep.pick_status = other.pick_status;
     }
-    more_tags || more_comments || highlight || pick
+    more_tags || more_comments || more_faces || highlight || pick
 }
 
 async fn read_markdown(storage: &DynStorage, path: &str) -> Result<Option<String>, ChoiceError> {

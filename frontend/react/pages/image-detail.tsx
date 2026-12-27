@@ -24,6 +24,7 @@ import {
 } from '../components/ImageDetail/AstroOverlay.tsx';
 import { UserMetadata } from '../components/ImageDetail/UserMetadata.tsx';
 import { TagList } from '../components/ImageDetail/TagLink.tsx';
+import { FaceCheck, type FaceEdit } from '../components/ImageDetail/FaceCheck.tsx';
 import { ImageControls } from '../components/ImageDetail/ImageControls.tsx';
 import { MobileTray, TrayThumbnails } from '../components/ImageDetail/MobileTray.tsx';
 import { useMediaQuery } from '../hooks/useMediaQuery.ts';
@@ -168,6 +169,7 @@ export function ImageDetailPage({
   const [trayExpanded, setTrayExpanded] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [siteMenuOpen, setSiteMenuOpen] = useState(false);
+  const [faceEdit, setFaceEdit] = useState<FaceEdit | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageBox, setStageBox] = useState<{ width: number; height: number } | null>(null);
 
@@ -492,6 +494,16 @@ export function ImageDetailPage({
     </button>
   );
 
+  const faceCheck = currentData.hides_faces && !isVideo && (
+    <FaceCheck
+      key={currentData.image.path}
+      galleryName={currentData.gallery_name}
+      imagePath={currentData.image.path}
+      edit={faceEdit}
+      onEdit={setFaceEdit}
+    />
+  );
+
   const description = currentData.image.description && (
     <div
       className="image-description"
@@ -621,6 +633,7 @@ export function ImageDetailPage({
         >
           {astroControls}
           {hiddenBadge}
+          {faceCheck}
           {(description || editIcon) && (
             <div className="image-header-mobile">
               {editIcon && <div className="image-title-row">{editIcon}</div>}
@@ -701,6 +714,7 @@ export function ImageDetailPage({
         {/* Info section - below the image viewer */}
         <div className="image-info-section">
           {hiddenBadge}
+          {faceCheck}
 
           <div className="image-header-mobile">
             {(currentData.image.title || currentData.permissions.can_edit_content) && (

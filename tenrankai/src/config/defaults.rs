@@ -161,6 +161,7 @@ impl Default for GallerySystemConfig {
             grid_mode: Default::default(),
             max_columns: Some(2),
             find_duplicates: false,
+            hide_faces: None,
         }
     }
 }

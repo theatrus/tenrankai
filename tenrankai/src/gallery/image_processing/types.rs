@@ -328,6 +328,39 @@ impl LoadedImage {
         Ok(())
     }
 
+    /// Cover faces, and drop everything else in the file that can show them:
+    /// the gain map has their outline, and the EXIF data a small preview.
+    pub fn hide_faces(
+        &mut self,
+        faces: &[tenrankai_faces::Region],
+        style: tenrankai_faces::CoverStyle,
+    ) -> Result<(), GalleryError> {
+        #[cfg(feature = "avif")]
+        if let Some(info) = &mut self.avif_info {
+            info.exif_data = None;
+        }
+        #[cfg(feature = "heif")]
+        if let Some(info) = &mut self.heif_info {
+            info.exif_data = None;
+        }
+        if faces.is_empty() {
+            return Ok(());
+        }
+        self.jpeg_gain_map = None;
+        #[cfg(feature = "avif")]
+        if let Some(info) = &mut self.avif_info {
+            info.has_gain_map = false;
+            info.gain_map_info = None;
+        }
+        #[cfg(feature = "heif")]
+        if let Some(info) = &mut self.heif_info {
+            info.has_gain_map = false;
+            info.gain_map_info = None;
+        }
+        tenrankai_faces::cover(&mut self.image, faces, style)
+            .map_err(|e| GalleryError::ProcessingError(e.to_string()))
+    }
+
     /// Apply text watermark to the image
     pub fn apply_watermark(
         &mut self,

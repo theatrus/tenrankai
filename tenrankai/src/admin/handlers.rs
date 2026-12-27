@@ -1161,6 +1161,7 @@ pub async fn list_site_galleries(
                 enable_tile_zoom: Some(config.tiles.is_some()),
                 grid_mode: Some(grid_mode_str.to_string()),
                 max_columns: config.max_columns,
+                hide_faces: config.hide_faces,
             };
             if hosted_mode {
                 redact_gallery_info(&mut info);
@@ -1209,6 +1210,7 @@ pub async fn get_site_gallery(
         enable_tile_zoom: Some(config.tiles.is_some()),
         grid_mode: Some(grid_mode_str.to_string()),
         max_columns: config.max_columns,
+        hide_faces: config.hide_faces,
     };
 
     if hosted_mode {
@@ -1437,6 +1439,7 @@ async fn save_gallery_config(
             grid_mode: requested_grid_mode,
             max_columns: request.max_columns.or(existing.max_columns),
             find_duplicates: request.find_duplicates.unwrap_or(existing.find_duplicates),
+            hide_faces: request.hide_faces.clone().unwrap_or(existing.hide_faces),
         }
     } else if let Some(proto) = prototype_config {
         // New gallery - use prototype config as template
@@ -1478,6 +1481,7 @@ async fn save_gallery_config(
             grid_mode: requested_grid_mode,
             max_columns: request.max_columns,
             find_duplicates: request.find_duplicates.unwrap_or(proto.find_duplicates),
+            hide_faces: request.hide_faces.clone().unwrap_or(proto.hide_faces),
         }
     } else {
         // New gallery - use hardcoded defaults (no prototype available)
@@ -1524,6 +1528,7 @@ async fn save_gallery_config(
             grid_mode: requested_grid_mode,
             max_columns: request.max_columns,
             find_duplicates: request.find_duplicates.unwrap_or(false),
+            hide_faces: request.hide_faces.clone().flatten(),
         }
     };
 
@@ -1551,6 +1556,7 @@ async fn save_gallery_config(
         enable_tile_zoom: Some(stored_config.tiles.is_some()),
         grid_mode: Some(response_grid_mode.to_string()),
         max_columns: stored_config.max_columns,
+        hide_faces: stored_config.hide_faces.clone(),
     };
 
     if hosted_mode {

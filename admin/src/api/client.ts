@@ -113,8 +113,14 @@ export interface VideoSettings {
   crf?: number;
 }
 
+export interface HideFaces {
+  style?: 'solid' | 'mosaic';
+  check_first?: boolean;
+}
+
 export interface SiteGalleryInfo {
   allow_video_embedding?: boolean;
+  hide_faces?: HideFaces | null;
   find_duplicates?: boolean;
   video?: VideoSettings | null;
   name: string;
@@ -134,6 +140,7 @@ export interface SiteGalleryListResponse {
 
 export interface CreateGalleryRequest {
   allow_video_embedding?: boolean;
+  hide_faces?: HideFaces | null;
   find_duplicates?: boolean;
   enable_video?: boolean;
   video?: VideoSettings | null;

@@ -29,6 +29,12 @@ pub enum GalleryError {
     #[error("Not found: {0}")]
     NotFound(String),
 
+    #[error("An owner has to check the faces in this image first")]
+    FacesNotChecked,
+
+    #[error("The image file has changed")]
+    ImageChanged,
+
     #[error("Access denied")]
     AccessDenied,
 

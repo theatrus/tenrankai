@@ -89,6 +89,7 @@ async fn resolve_permissions(
     let permissions = if path.is_empty() {
         PermissionResolver::new(&gallery.config.permissions, None)
             .resolve_user_permissions(username.as_deref())
+            .map(|permissions| gallery.limit_permissions(permissions))
     } else {
         gallery
             .resolve_folder_permissions(&path, username.as_deref())

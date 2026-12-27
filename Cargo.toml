@@ -4,6 +4,7 @@ members = [
     "tenrankai",
     "tenrankai-config-storage",
     "tenrankai-email",
+    "tenrankai-faces",
     "tenrankai-image",
     "tenrankai-metadata",
     "tenrankai-storage",
@@ -115,6 +116,7 @@ regex = "1"
 # Internal crates
 tenrankai-config-storage = { path = "tenrankai-config-storage" }
 tenrankai-email = { path = "tenrankai-email" }
+tenrankai-faces = { path = "tenrankai-faces" }
 tenrankai-image = { path = "tenrankai-image" }
 tenrankai-metadata = { path = "tenrankai-metadata" }
 seiza = "0.73"

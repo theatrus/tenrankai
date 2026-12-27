@@ -169,6 +169,9 @@ pub struct ImageDetailApiResponse {
     /// Whether this image is hidden (only set for users who can see hidden images)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_hidden: bool,
+    /// Whether this gallery hides faces, only told to owners
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hides_faces: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -239,6 +242,20 @@ pub async fn gallery_composite_preview_handler_for_named(
     let composite_cache_key = gallery.generate_composite_cache_key_with_context(&gallery_path);
     let cache_filename = gallery.generate_composite_cache_filename(&gallery_path);
 
+    if gallery.hides_faces() {
+        // Deletes the cached preview if an owner has changed the faces to hide
+        let (_, images) = gallery
+            .list_directory(&gallery_path)
+            .await
+            .map_err(|_| StatusCode::NOT_FOUND)?;
+        for path in images.iter().filter_map(|item| item.file_path.as_deref()) {
+            gallery.apply_face_checks(path).await.map_err(|e| {
+                tracing::error!("Failed to read the face checks of {}: {}", path, e);
+                StatusCode::SERVICE_UNAVAILABLE
+            })?;
+        }
+    }
+
     // Try to serve from cache first (with conditional request support)
     if gallery.config.video.is_none()
         && let Ok(cached_response) = gallery.serve_cached_image(&cache_filename, &headers).await
@@ -291,6 +308,19 @@ pub async fn gallery_composite_preview_handler_for_named(
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             let local = scratch.path().join(format!("{}.jpg", preview_images.len()));
             tokio::fs::write(&local, poster)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            item.file_path = Some(local.display().to_string());
+        } else if gallery.hides_faces() {
+            let covered = match gallery.covered_jpeg(path, "gallery").await {
+                Ok(covered) => covered,
+                Err(e) => {
+                    debug!("Leaving {} out of a folder preview: {}", path, e);
+                    continue;
+                }
+            };
+            let local = scratch.path().join(format!("{}.jpg", preview_images.len()));
+            tokio::fs::write(&local, covered)
                 .await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             item.file_path = Some(local.display().to_string());
@@ -804,6 +834,7 @@ pub async fn image_detail_api_handler_for_named(
         next_image,
         prev_images,
         next_images,
+        hides_faces: gallery.hides_faces() && user_permissions.permissions.owner_access,
         permissions: user_permissions.permissions,
         tile_config,
         is_hidden,
@@ -1699,26 +1730,7 @@ async fn get_image_for_analysis(
     if tenrankai_video::is_video_path(relative_path) {
         return Err("video analysis is not supported".into());
     }
-    // Try to get cached medium-sized image first (more efficient for API)
-    let cache_filename = gallery.generate_cache_filename(relative_path, "medium", "jpg", false);
-
-    if gallery
-        .cache_storage()
-        .exists(&cache_filename)
-        .await
-        .unwrap_or(false)
-    {
-        debug!("Using cached medium image for analysis");
-        return Ok(gallery
-            .cache_storage()
-            .read(&cache_filename)
-            .await?
-            .to_vec());
-    }
-
-    // Fall back to original image using source storage
-    debug!("Using original image for analysis");
-    Ok(gallery.source_storage().read(relative_path).await?.to_vec())
+    Ok(gallery.image_for_analysis(relative_path).await?)
 }
 
 /// Build context for image analysis from available metadata

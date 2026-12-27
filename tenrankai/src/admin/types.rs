@@ -404,6 +404,7 @@ pub struct SiteGalleryInfo {
     pub grid_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_columns: Option<u8>,
+    pub hide_faces: Option<tenrankai_faces::HideFaces>,
 }
 
 #[derive(Debug, Serialize)]
@@ -435,6 +436,18 @@ pub struct CreateGalleryRequest {
     pub grid_mode: Option<String>,
     #[serde(default)]
     pub max_columns: Option<u8>,
+    /// Left out: keep the setting. Null: show faces.
+    #[serde(default, deserialize_with = "present_or_null")]
+    pub hide_faces: Option<Option<tenrankai_faces::HideFaces>>,
+}
+
+fn present_or_null<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<tenrankai_faces::HideFaces>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Deserialize)]

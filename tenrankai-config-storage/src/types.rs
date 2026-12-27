@@ -430,6 +430,9 @@ pub struct StoredGalleryConfig {
     /// Look for images that are in the gallery more than once
     #[serde(default)]
     pub find_duplicates: bool,
+    /// Hide faces in every image of this gallery
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_faces: Option<tenrankai_faces::HideFaces>,
 }
 
 /// Image size configuration

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add the `can_see_tags` permission, which shows tags and their pages to visitors. Nobody has it by default except owners.
 - Store tags in lower case, without spaces around them or repeats, also when they are set through the API.
 - Add the gallery setting `find_duplicates`, which looks for images that are in the gallery more than once. A new admin page shows them side by side, to keep them all or to delete some after moving their captions, tags and comments to the one that stays.
+- Add the gallery setting `hide_faces`, which covers the faces in all images of a gallery. The server finds them itself, with a small model that comes with it. Owners can see the originals and correct each image on its page, and `check_first` shows an image only after an owner has checked it.
 - Escape the data in gallery and image pages, so that a tag or comment can't run a script in them.
 - Serve only images and videos at image addresses, and give an error when an image can't be resized.
 - Read an image again on a rescan only when it or a sidecar has changed. An image with a sidecar newer than itself was read in full on every rescan.
