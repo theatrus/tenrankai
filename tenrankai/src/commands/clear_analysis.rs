@@ -100,6 +100,9 @@ async fn collect_images_with_analysis(
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let mut images = Vec::new();
 
+    // The server does this when it starts; a scan only reads the cache
+    gallery.refresh_folder_cache().await?;
+
     // Scan the gallery directory
     let scan_path = folder.unwrap_or("");
     let items = gallery.scan_directory(scan_path).await?;
@@ -138,10 +141,9 @@ async fn collect_analyzed_images_recursive(
             }
         } else {
             // This is an image
-            let relative_path = if current_path.is_empty() {
-                item.name.clone()
-            } else {
-                format!("{}/{}", current_path, item.name)
+            // Not `name`, which is "Image 3" unless images are indexed by filename
+            let Some(relative_path) = item.file_path.clone() else {
+                continue;
             };
 
             // Check if it has AI analysis using storage-backed metadata
@@ -191,4 +193,56 @@ async fn clear_single_image_analysis(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        commands::analyze::collect_images_to_analyze, config::ImageIndexingMode,
+        storage::FilesystemStorage,
+    };
+
+    #[tokio::test]
+    async fn commands_find_images_below_the_top_folder() {
+        for image_indexing in [ImageIndexingMode::Filename, ImageIndexingMode::UniqueId] {
+            let source = tempfile::tempdir().unwrap();
+            let cache = tempfile::tempdir().unwrap();
+            std::fs::create_dir(source.path().join("album")).unwrap();
+            for name in ["clip.mp4", "done.jpg", "new.jpg"] {
+                std::fs::write(source.path().join("album").join(name), b"media").unwrap();
+            }
+            let gallery = Gallery::new(
+                crate::GallerySystemConfig {
+                    source_directory: source.path().display().to_string(),
+                    cache_directory: cache.path().display().to_string(),
+                    video: Some(tenrankai_video::VideoSettings::default()),
+                    image_indexing,
+                    ..Default::default()
+                },
+                Arc::new(FilesystemStorage::new(source.path())),
+                Arc::new(FilesystemStorage::new(cache.path())),
+            );
+            let mut metadata = crate::metadata_storage::ImageUserMetadata::default();
+            metadata.set_ai_analysis(vec!["bridge".into()], "A bridge".into());
+            gallery
+                .user_metadata_storage
+                .save("album/done.jpg", &metadata)
+                .await
+                .unwrap();
+
+            let new = collect_images_to_analyze(&gallery, None, None, false)
+                .await
+                .unwrap();
+            assert_eq!(new, ["album/new.jpg"]);
+            let done = collect_images_with_analysis(&gallery, None).await.unwrap();
+            assert_eq!(done, ["album/done.jpg"]);
+
+            clear_single_image_analysis(&gallery, "album/done.jpg")
+                .await
+                .unwrap();
+            let done = collect_images_with_analysis(&gallery, None).await.unwrap();
+            assert!(done.is_empty());
+        }
+    }
 }
