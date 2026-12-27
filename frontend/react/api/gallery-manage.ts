@@ -46,7 +46,7 @@ export interface DeleteFolderResponse {
 export interface UpdateSortOrderRequest {
   sort_order: string;
   sort_direction?: string;
-  custom_order?: string[];
+  custom_order_ids?: string[];
 }
 
 export interface UpdateSortOrderResponse {

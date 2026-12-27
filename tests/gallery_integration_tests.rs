@@ -1489,25 +1489,20 @@ async fn run_older_version_navigation_test(indexing_mode: ImageIndexingMode) {
                 serde_json::to_string_pretty(&listing).unwrap()
             );
 
-            // Find any image from the AAA group in the preview
-            let images = listing["images"].as_array().unwrap();
-            let aaa_entry = images
-                .iter()
-                .find(|img| {
-                    let name = img["name"].as_str().unwrap_or("");
-                    name.starts_with("AAA_0001")
-                })
-                .expect("Should find an AAA image in preview");
-
-            let aaa_url_id = aaa_entry["path"].as_str().unwrap();
-            eprintln!("Found AAA image with URL ID: {}", aaa_url_id);
-
-            // Request this image to get its versions array
-            let response = server
-                .get(&format!("/api/gallery/main/image/{}", aaa_url_id))
-                .await;
-            assert_eq!(response.status_code(), StatusCode::OK);
-            let json = response.json::<serde_json::Value>();
+            // The previews don't tell filenames, so look for the image with versions
+            let mut json = serde_json::Value::Null;
+            for image in listing["images"].as_array().unwrap() {
+                assert!(!image["name"].as_str().unwrap().ends_with(".jpg"));
+                let url_id = image["path"].as_str().unwrap();
+                let response = server
+                    .get(&format!("/api/gallery/main/image/{}", url_id))
+                    .await;
+                assert_eq!(response.status_code(), StatusCode::OK);
+                json = response.json::<serde_json::Value>();
+                if json["image"]["versions"].is_array() {
+                    break;
+                }
+            }
 
             // Find the primary (highest version number) from versions
             let versions = json["image"]["versions"].as_array().unwrap();

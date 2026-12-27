@@ -530,7 +530,7 @@ pub async fn image_detail_handler_for_named(
     };
 
     // Update the name to use the sorted display name
-    image_info.name = gallery.get_sorted_display_name(&resolved_path).await;
+    image_info.label = gallery.get_sorted_display_name(&resolved_path).await;
 
     // Get permission resolver for the image path
     let parent_path_for_perms = std::path::Path::new(&resolved_path)
@@ -963,7 +963,11 @@ pub async fn download_folder_handler(
             // Build a map from file_path to sorted display name
             let sorted_names: std::collections::HashMap<&str, &str> = sorted_items
                 .iter()
-                .filter_map(|item| item.file_path.as_deref().map(|fp| (fp, item.name.as_str())))
+                .filter_map(|item| {
+                    item.file_path
+                        .as_deref()
+                        .map(|fp| (fp, item.label.as_str()))
+                })
                 .collect();
 
             let metadata_cache = gallery.image_cache.read_all().await;

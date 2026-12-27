@@ -140,7 +140,7 @@ pub(super) async fn collect_images_to_analyze(
     let items = gallery.scan_directory(scan_path).await?;
 
     // Recursively collect image files
-    collect_images_recursive(gallery, &items, scan_path, &mut images, force).await?;
+    collect_images_recursive(gallery, &items, &mut images, force).await?;
 
     // Apply limit if specified
     if let Some(max) = limit {
@@ -154,29 +154,17 @@ pub(super) async fn collect_images_to_analyze(
 async fn collect_images_recursive(
     gallery: &Gallery,
     items: &[crate::gallery::GalleryItem],
-    current_path: &str,
     images: &mut Vec<String>,
     force: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     for item in items {
         if item.is_directory {
             // This is a folder - recursively scan it
-            let folder_path = if current_path.is_empty() {
-                item.name.clone()
-            } else {
-                format!("{}/{}", current_path, item.name)
-            };
+            let folder_path = item.path.clone();
 
             // Recursively scan subfolder
             if let Ok(sub_items) = gallery.scan_directory(&folder_path).await {
-                Box::pin(collect_images_recursive(
-                    gallery,
-                    &sub_items,
-                    &folder_path,
-                    images,
-                    force,
-                ))
-                .await?;
+                Box::pin(collect_images_recursive(gallery, &sub_items, images, force)).await?;
             }
         } else {
             // This is an image

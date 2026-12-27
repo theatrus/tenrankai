@@ -2482,19 +2482,23 @@ pub async fn update_sort_order(
         )
     };
 
+    let custom_order = match &request.custom_order_ids {
+        Some(ids) => gallery_obj
+            .filenames_in_folder(&folder_path, ids)
+            .await
+            .ok_or_else(|| {
+                AdminError::BadRequest("An image in custom_order_ids isn't in this folder".into())
+            })?,
+        None => request.custom_order.clone().unwrap_or_default(),
+    };
+
     // Validate custom_order filenames
-    if let Some(ref custom_order) = request.custom_order {
-        for entry in custom_order {
-            if entry.is_empty()
-                || entry.contains('/')
-                || entry.contains('\\')
-                || entry.contains("..")
-            {
-                return Err(AdminError::BadRequest(format!(
-                    "Invalid custom_order entry: {}",
-                    entry
-                )));
-            }
+    for entry in &custom_order {
+        if entry.is_empty() || entry.contains('/') || entry.contains('\\') || entry.contains("..") {
+            return Err(AdminError::BadRequest(format!(
+                "Invalid custom_order entry: {}",
+                entry
+            )));
         }
     }
 
@@ -2511,7 +2515,6 @@ pub async fn update_sort_order(
         toml_doc["sort_direction"] = toml_edit::value(sort_direction.to_string());
     }
 
-    let custom_order = request.custom_order.clone().unwrap_or_default();
     if custom_order.is_empty() {
         toml_doc.remove("custom_order");
     } else {

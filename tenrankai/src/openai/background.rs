@@ -212,11 +212,7 @@ async fn collect_images_needing_analysis(
 
         if item.is_directory {
             // Recursively scan subdirectories
-            let subpath = if path.is_empty() {
-                item.name.clone()
-            } else {
-                format!("{}/{}", path, item.name)
-            };
+            let subpath = item.path.clone();
 
             let sub_images = Box::pin(collect_images_needing_analysis(
                 gallery,
