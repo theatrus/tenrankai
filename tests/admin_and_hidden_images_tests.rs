@@ -1367,3 +1367,175 @@ can_see_ai_analysis = true
         assert!(html.contains(&format!("{name}.jpg")), "{name}");
     }
 }
+
+#[tokio::test]
+async fn test_changing_a_folder_keeps_its_other_settings() {
+    const FOLDER: &str = r#"+++
+hidden = false
+astro = true
+hidden_images = ["test_001.jpg", "test_002.jpg"]
+sort_order = "filename"
+
+[permissions]
+public_role = "PUBLIC_ROLE"
+
+[permissions.roles.guest]
+name = "guest"
+permissions = { can_view = true, can_see_technical_details = true }
+
+[[permissions.user_roles]]
+username = "friend"
+roles = ["guest"]
++++
+# Trip
+"#;
+    let mut lost = Vec::new();
+    for (action, public_role) in ["nothing", "share", "save", "hide", "move"]
+        .into_iter()
+        .flat_map(|action| [(action, "viewer"), (action, "none")])
+    {
+        let temp_dir = TempDir::new().unwrap();
+        let mut config = create_admin_config_with_users(&temp_dir);
+        let storage = temp_dir.path().join("config.d");
+        let site_dir = storage.join("sites/test");
+        std::fs::create_dir_all(site_dir.join("galleries")).unwrap();
+        std::fs::write(site_dir.join("site.toml"), "").unwrap();
+        std::fs::write(
+            site_dir.join("galleries/main.toml"),
+            "name = \"main\"\nurl_prefix = \"/gallery\"\nsource_directory = \"photos\"\ncache_directory = \"cache\"\n",
+        )
+        .unwrap();
+        config.config_storage = Some(storage.display().to_string());
+
+        let photos_dir = temp_dir.path().join("photos");
+        for folder in ["trip", "other"] {
+            std::fs::create_dir_all(photos_dir.join(folder)).unwrap();
+        }
+        create_test_images(&photos_dir.join("trip"), 4);
+        let file = photos_dir.join("trip/_folder.md");
+        std::fs::write(&file, FOLDER.replace("PUBLIC_ROLE", public_role)).unwrap();
+
+        let server = TestServer::new(create_app(config, None).await);
+        let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
+        let cookie = HeaderValue::from_str(&cookie).unwrap();
+        let folder = "/_admin/api/sites/test/galleries/main/folders/trip";
+        let images = "/_admin/api/galleries/main/folders/trip/images";
+        let request = match action {
+            "share" => server
+                .post(&format!("{folder}/share"))
+                .json(&serde_json::json!({"email": "new@example.com", "role": "viewer"})),
+            "save" => {
+                let mut form: serde_json::Value = server
+                    .get(folder)
+                    .add_header(header::COOKIE, cookie.clone())
+                    .await
+                    .json();
+                // The admin page doesn't send these back
+                form.as_object_mut().unwrap().remove("hidden_images");
+                server.put(folder).json(&form)
+            }
+            "hide" => server
+                .post(&format!("{images}/hide"))
+                .json(&serde_json::json!({"paths": ["trip/test_000.jpg"], "hide": true})),
+            "nothing" => server.get(folder),
+            _ => server.post(&format!("{images}/move")).json(
+                &serde_json::json!({"paths": ["trip/test_002.jpg"], "target_folder": "other"}),
+            ),
+        };
+        let response = request.add_header(header::COOKIE, cookie).await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{action}: {}",
+            response.text()
+        );
+
+        let saved = std::fs::read_to_string(&file).unwrap();
+        for setting in [
+            "astro = true",
+            "test_001.jpg",
+            "sort_order = \"filename\"",
+            "roles.guest]",
+            "can_see_technical_details = true",
+            "friend",
+            "# Trip",
+        ] {
+            if !saved.contains(setting) {
+                lost.push(format!("{action} loses {setting}"));
+            }
+        }
+        for (image, expected) in [
+            ("test_001.jpg", StatusCode::NOT_FOUND),
+            (
+                "test_003.jpg",
+                if public_role == "none" {
+                    StatusCode::NOT_FOUND
+                } else {
+                    StatusCode::OK
+                },
+            ),
+        ] {
+            let status = server
+                .get(&format!("/gallery/image/trip/{image}?size=thumbnail"))
+                .await
+                .status_code();
+            if status != expected {
+                lost.push(format!(
+                    "{action} with public_role {public_role}: visitors get {status} for {image}"
+                ));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// Such a file may be there to keep the folder private.
+#[tokio::test]
+async fn test_folder_with_broken_settings_is_closed_to_visitors() {
+    const PRIVATE: &str = "+++\n[permissions]\npublic_role = \"none\"\n";
+    for (settings, admin_can_change) in [
+        (format!("{PRIVATE}max_columns = \n+++\n"), false),
+        (format!("{PRIVATE}unknown = 1\n+++\n"), false),
+        (PRIVATE.to_string(), false),
+        // Older versions of the admin area wrote roles without a name
+        (
+            format!(
+                "{PRIVATE}[permissions.roles.guest]\npermissions = {{ can_view = true }}\n+++\n"
+            ),
+            true,
+        ),
+    ] {
+        let temp_dir = TempDir::new().unwrap();
+        let mut config = create_admin_config_with_users(&temp_dir);
+        let site_dir = temp_dir.path().join("config.d/sites/test");
+        std::fs::create_dir_all(&site_dir).unwrap();
+        std::fs::write(site_dir.join("site.toml"), "").unwrap();
+        config.config_storage = Some(temp_dir.path().join("config.d").display().to_string());
+        let trip = temp_dir.path().join("photos/trip");
+        std::fs::create_dir_all(trip.join("day")).unwrap();
+        create_test_images(&trip, 1);
+        create_test_images(&trip.join("day"), 1);
+        std::fs::write(trip.join("_folder.md"), &settings).unwrap();
+        let server = TestServer::new(create_app(config, None).await);
+        let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
+        let cookie = HeaderValue::from_str(&cookie).unwrap();
+
+        for image in ["trip/test_000.jpg", "trip/day/test_000.jpg"] {
+            let image = format!("/gallery/image/{image}?size=thumbnail");
+            let visitor = server.get(&image).await.status_code();
+            assert_eq!(visitor, StatusCode::NOT_FOUND, "{image} {settings}");
+            let admin = server
+                .get(&image)
+                .add_header(header::COOKIE, cookie.clone());
+            assert_eq!(admin.await.status_code(), StatusCode::OK, "{settings}");
+        }
+        let hide = server
+            .post("/_admin/api/galleries/main/folders/trip/images/hide")
+            .add_header(header::COOKIE, cookie)
+            .json(&serde_json::json!({"paths": ["trip/test_000.jpg"], "hide": true}))
+            .await;
+        assert_eq!(hide.status_code() == StatusCode::OK, admin_can_change);
+        let saved = std::fs::read_to_string(trip.join("_folder.md")).unwrap();
+        assert_eq!(saved != settings, admin_can_change);
+    }
+}
