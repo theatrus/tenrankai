@@ -1,4 +1,4 @@
-name = "faces"
+name = "without-faces"
 url_prefix = "/faces"
 source_directory = "face-photos"
 cache_directory = "faces"
