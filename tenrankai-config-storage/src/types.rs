@@ -426,6 +426,10 @@ pub struct StoredGalleryConfig {
 
     #[serde(default = "default_max_columns")]
     pub max_columns: Option<u8>,
+
+    /// Look for images that are in the gallery more than once
+    #[serde(default)]
+    pub find_duplicates: bool,
 }
 
 /// Image size configuration

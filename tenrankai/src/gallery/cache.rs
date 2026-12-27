@@ -147,6 +147,12 @@ impl Gallery {
             warn!("Failed to load folder metadata cache: {}", e);
         }
 
+        if self.config.find_duplicates
+            && let Err(e) = self.fingerprints.load(&self.cache_storage).await
+        {
+            warn!("Failed to load fingerprints: {}", e);
+        }
+
         // Disabling video changes discovery even when the cache format has
         // not changed. Do not restore video entries from the previous config.
         let disabled_video_cached = if self.config.video.is_none() {
@@ -269,6 +275,12 @@ impl Gallery {
                             );
                         }
                     }
+                }
+                // Not awaited: the first time takes a while, and must not hold
+                // up the next rescan.
+                if gallery.config.find_duplicates {
+                    let gallery = gallery.clone();
+                    tokio::spawn(async move { gallery.look_for_duplicates().await });
                 }
                 let Some(period) = period else { break };
                 tokio::select! {

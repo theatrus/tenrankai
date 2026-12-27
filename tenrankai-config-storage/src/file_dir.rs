@@ -592,6 +592,7 @@ mod tests {
             }),
             grid_mode: Default::default(),
             max_columns: Some(2),
+            find_duplicates: false,
         }
     }
 

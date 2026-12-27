@@ -227,6 +227,9 @@ pub struct GallerySystemConfig {
     pub grid_mode: GridMode,
     #[serde(default)]
     pub max_columns: Option<u8>,
+    /// Look for images that are in the gallery more than once (default: false)
+    #[serde(default)]
+    pub find_duplicates: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
