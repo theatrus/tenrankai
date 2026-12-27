@@ -433,6 +433,10 @@ pub struct StoredGalleryConfig {
     /// Hide faces in every image of this gallery
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_faces: Option<tenrankai_faces::HideFaces>,
+
+    /// Let people search the images in the gallery
+    #[serde(default)]
+    pub search: bool,
 }
 
 /// Image size configuration

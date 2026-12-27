@@ -235,6 +235,8 @@ export interface GalleryData {
   base_url?: string;
   /** Set on the page with all images that have this tag */
   tag?: string;
+  /** Set on the page with all images that this search finds */
+  search?: string;
 }
 
 export type SortOrder = 'capture_time' | 'filename' | 'custom';

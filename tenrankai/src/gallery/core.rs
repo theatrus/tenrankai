@@ -1,5 +1,5 @@
 use super::{Gallery, GalleryError, GalleryItem, ImageInfo};
-use crate::metadata_storage::TagMatch;
+use crate::metadata_storage::{WordMatch, has_word};
 use pulldown_cmark::{Parser, html};
 use std::path::Path as StdPath;
 use std::time::SystemTime;
@@ -8,6 +8,24 @@ use tracing::debug;
 /// The folder that holds `path`, or "" for the gallery root.
 pub(crate) fn parent_folder(path: &str) -> &str {
     path.rfind('/').map_or("", |slash| &path[..slash])
+}
+
+/// An image that a user may view, for pages with images from many folders
+struct ViewableImage {
+    folder: String,
+    path: String,
+    show_date: bool,
+    /// Which of its metadata the user may see
+    places: WordMatch,
+    /// Titles of its folder and the ones above, in lower case. Without the
+    /// folders that the user may not view.
+    folder_titles: std::sync::Arc<str>,
+}
+
+impl ViewableImage {
+    fn metadata_path(&self) -> String {
+        super::grouping::canonical_metadata_path(&self.path)
+    }
 }
 
 impl Gallery {
@@ -306,28 +324,27 @@ impl Gallery {
         }
     }
 
-    /// The images with a tag or an AI keyword, from every folder that is
-    /// listed. Each counts only in folders where `user` may see it.
-    pub(crate) async fn images_with_tag(
-        &self,
-        tag: &str,
-        user: Option<&str>,
-    ) -> Result<Vec<GalleryItem>, GalleryError> {
+    /// The images in every folder that is listed and that `user` may view,
+    /// with what the user may see of them.
+    async fn viewable_images(&self, user: Option<&str>) -> Vec<ViewableImage> {
         let mut folders = Vec::new();
         {
             let cache = self.folder_cache.read_all().await;
-            let mut queue = vec![String::new()];
-            while let Some(folder) = queue.pop() {
+            let mut queue = vec![(String::new(), Vec::new())];
+            while let Some((folder, parents)) = queue.pop() {
                 let Some(cached) = cache.get(&folder) else {
                     continue;
                 };
                 // Hidden folders are not in `subdirectories`.
+                let mut path = parents.clone();
+                path.push(folder.clone());
                 queue.extend(cached.subdirectories.iter().map(|name| {
-                    if folder.is_empty() {
+                    let subfolder = if folder.is_empty() {
                         name.clone()
                     } else {
                         format!("{folder}/{name}")
-                    }
+                    };
+                    (subfolder, path.clone())
                 }));
                 let images: Vec<String> = if cached.image_groups.is_empty() {
                     cached.images.clone()
@@ -339,26 +356,43 @@ impl Gallery {
                         .collect()
                 };
                 let config = cached.metadata.as_ref().map(|m| m.config.clone());
-                folders.push((folder, images, config));
+                let title = cached
+                    .metadata
+                    .as_ref()
+                    .and_then(Self::folder_title)
+                    .unwrap_or_else(|| folder.rsplit('/').next().unwrap_or_default().to_string());
+                folders.push((folder, parents, title, images, config));
             }
         }
 
-        let mut candidates = Vec::new();
-        for (folder, images, config) in folders {
-            if images.is_empty() {
-                continue;
-            }
+        let mut viewable = Vec::new();
+        let mut titles: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for (folder, parents, title, images, config) in folders {
             let permissions = self
                 .resolve_folder_permissions(&folder, user)
                 .await
                 .unwrap_or_default();
-            let visible = TagMatch {
-                tag: permissions.shows_tags(user.is_some()),
-                keyword: permissions.can_see_ai_analysis,
-            };
-            if !permissions.can_view || !visible.any() {
+            if !permissions.can_view {
                 continue;
             }
+            // The gallery's own title would match every image.
+            if !folder.is_empty() {
+                titles.insert(folder.clone(), title.to_lowercase());
+            }
+            let folder_titles: std::sync::Arc<str> = parents
+                .iter()
+                .chain([&folder])
+                .filter_map(|path| titles.get(path))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into();
+            let places = WordMatch {
+                tag: permissions.shows_tags(user.is_some()),
+                keyword: permissions.can_see_ai_analysis,
+                caption: true,
+            };
             for image in images {
                 if !permissions.can_see_hidden && config.as_ref().is_some_and(|c| c.hides(&image)) {
                     continue;
@@ -367,48 +401,113 @@ impl Gallery {
                 if self.leaves_out_video(&image) {
                     continue;
                 }
-                let show_date = !is_video || permissions.can_see_exact_dates;
-                candidates.push((folder.clone(), image, show_date, visible));
+                viewable.push(ViewableImage {
+                    folder: folder.clone(),
+                    path: image,
+                    show_date: !is_video || permissions.can_see_exact_dates,
+                    places,
+                    folder_titles: folder_titles.clone(),
+                });
             }
         }
 
         if self.is_pregeneration_enabled() {
             let cache = self.image_cache.read_all().await;
-            candidates.retain(|(_, image, ..)| {
-                tenrankai_video::is_video_path(image)
-                    || cache.get(image).is_some_and(|m| m.preview_ready)
+            viewable.retain(|image| {
+                tenrankai_video::is_video_path(&image.path)
+                    || cache.get(&image.path).is_some_and(|m| m.preview_ready)
             });
         }
+        viewable
+    }
 
-        let found = self
-            .user_metadata_storage
-            .find_tag(
-                tag,
-                candidates
-                    .iter()
-                    .map(|(_, image, ..)| super::grouping::canonical_metadata_path(image))
-                    .collect(),
-            )
-            .await?;
-
+    /// Images from several folders, sorted and ready for a page
+    async fn build_found_items(&self, images: Vec<ViewableImage>) -> Vec<GalleryItem> {
         let mut items = Vec::new();
-        for (folder, image, show_date, visible) in candidates {
-            let has = found
-                .get(&super::grouping::canonical_metadata_path(&image))
-                .copied()
-                .unwrap_or_default();
-            if !(has.tag && visible.tag || has.keyword && visible.keyword) {
-                continue;
-            }
-            let mut item = self.build_image_item(&image, &folder, None).await;
-            if !show_date {
+        for image in images {
+            let mut item = self
+                .build_image_item(&image.path, &image.folder, None)
+                .await;
+            if !image.show_date {
                 item.capture_date = None;
             }
             items.push(item);
         }
         self.sort_gallery_items(&mut items, None);
         self.number_image_names(&mut items);
-        Ok(items)
+        items
+    }
+
+    /// The images with a tag or an AI keyword, from every folder that is
+    /// listed. Each counts only in folders where `user` may see it.
+    pub(crate) async fn images_with_tag(
+        &self,
+        tag: &str,
+        user: Option<&str>,
+    ) -> Result<Vec<GalleryItem>, GalleryError> {
+        let mut images = self.viewable_images(user).await;
+        images.retain(|image| image.places.tag || image.places.keyword);
+        let paths = images.iter().map(ViewableImage::metadata_path).collect();
+        let found = self.user_metadata_storage.find_tag(tag, paths).await?;
+        images.retain(|image| {
+            let has = found
+                .get(&image.metadata_path())
+                .copied()
+                .unwrap_or_default();
+            has.tag && image.places.tag || has.keyword && image.places.keyword
+        });
+        Ok(self.build_found_items(images).await)
+    }
+
+    /// The images that have every word of `query` somewhere: in a tag, an AI
+    /// keyword, the caption, the filename or the title of a folder they are
+    /// in. A word also finds longer words that start with it. Only places
+    /// that `user` may see count, for each word, so that a search can't tell
+    /// what is in the others.
+    pub(crate) async fn search_images(
+        &self,
+        query: &str,
+        user: Option<&str>,
+    ) -> Result<Vec<GalleryItem>, GalleryError> {
+        let mut words = crate::metadata_storage::words(query);
+        words.sort();
+        words.dedup();
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let show_filenames =
+            self.config.image_indexing == crate::config::ImageIndexingMode::Filename;
+
+        let mut images = self.viewable_images(user).await;
+        // Versions of an image share its tags, but have captions of their own.
+        let mut paths = Vec::with_capacity(images.len());
+        for image in &images {
+            let metadata_path = image.metadata_path();
+            if metadata_path != image.path {
+                paths.push(metadata_path);
+            }
+            paths.push(image.path.clone());
+        }
+        let found = self.user_metadata_storage.find_words(&words, paths).await?;
+        images.retain(|image| {
+            let shared = found.get(&image.metadata_path());
+            let own = found.get(&image.path);
+            let filename = if show_filenames {
+                let name = image.path.rsplit('/').next().unwrap_or_default();
+                name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+            } else {
+                ""
+            }
+            .to_lowercase();
+            words.iter().enumerate().all(|(i, word)| {
+                shared.is_some_and(|m| {
+                    m[i].tag && image.places.tag || m[i].keyword && image.places.keyword
+                }) || own.is_some_and(|m| m[i].caption && image.places.caption)
+                    || has_word(&filename, word)
+                    || has_word(&image.folder_titles, word)
+            })
+        });
+        Ok(self.build_found_items(images).await)
     }
 
     fn sort_gallery_items(
@@ -934,6 +1033,14 @@ impl Gallery {
         (title, description)
     }
 
+    fn folder_title(metadata: &super::FolderMetadata) -> Option<String> {
+        metadata
+            .description_markdown
+            .lines()
+            .find(|line| line.trim().starts_with("# "))
+            .map(|line| line.trim_start_matches("# ").trim().to_string())
+    }
+
     /// Extract display name, description HTML, and description markdown from pre-fetched FolderMetadata.
     /// Use this when you already have the FolderMetadata to avoid duplicate S3 calls.
     /// Returns (title, description_html, description_markdown):
@@ -946,11 +1053,7 @@ impl Gallery {
         match metadata {
             Some(meta) => {
                 // Title is always extracted from markdown (# Title), never from config
-                let title = meta
-                    .description_markdown
-                    .lines()
-                    .find(|line| line.trim().starts_with("# "))
-                    .map(|line| line.trim_start_matches("# ").trim().to_string());
+                let title = Self::folder_title(&meta);
 
                 // For display HTML, strip the title heading to avoid showing it twice
                 let description = if meta.description_markdown.trim().is_empty() {

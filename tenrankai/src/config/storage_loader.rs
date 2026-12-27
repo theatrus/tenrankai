@@ -320,6 +320,7 @@ impl ConfigStorageLoader {
             max_columns: stored.max_columns,
             find_duplicates: stored.find_duplicates,
             hide_faces: stored.hide_faces,
+            search: stored.search,
         })
     }
 

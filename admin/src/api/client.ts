@@ -122,6 +122,7 @@ export interface SiteGalleryInfo {
   allow_video_embedding?: boolean;
   hide_faces?: HideFaces | null;
   find_duplicates?: boolean;
+  search?: boolean;
   video?: VideoSettings | null;
   name: string;
   url_prefix: string;
@@ -142,6 +143,7 @@ export interface CreateGalleryRequest {
   allow_video_embedding?: boolean;
   hide_faces?: HideFaces | null;
   find_duplicates?: boolean;
+  search?: boolean;
   enable_video?: boolean;
   video?: VideoSettings | null;
   name: string;

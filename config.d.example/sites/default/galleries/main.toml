@@ -63,6 +63,11 @@ max_per_folder = 3
 # in the source directory.
 # find_duplicates = true
 
+# Optional: let people search the gallery, at /gallery/_search?q=red+boat. It
+# finds images by tag, AI keyword, caption, folder title and, with
+# image_indexing = "filename", file name. People only find what they may see.
+# search = true
+
 # Optional: cover the faces in all images. The server finds them itself and sends
 # nothing to other services. It misses some, above all small, turned or partly
 # hidden faces, so look through the images: owners can correct each one on its

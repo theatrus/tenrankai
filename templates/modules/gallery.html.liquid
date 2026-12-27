@@ -129,7 +129,11 @@
 
         {% endif %}
     {% else %}
-        <p class="empty-gallery">No photos or videos found in this directory.</p>
+        {% if search %}
+            <p class="empty-gallery">Nothing found.</p>
+        {% else %}
+            <p class="empty-gallery">No photos or videos found in this directory.</p>
+        {% endif %}
     {% endif %}
 </div>
 

@@ -389,6 +389,7 @@ impl From<ImageWatermarkConfigDto> for tenrankai_config_storage::StoredImageWate
 pub struct SiteGalleryInfo {
     pub allow_video_embedding: bool,
     pub find_duplicates: bool,
+    pub search: bool,
     pub video: Option<tenrankai_video::VideoSettings>,
     pub name: String,
     pub url_prefix: String,
@@ -418,6 +419,8 @@ pub struct CreateGalleryRequest {
     pub allow_video_embedding: Option<bool>,
     #[serde(default)]
     pub find_duplicates: Option<bool>,
+    #[serde(default)]
+    pub search: Option<bool>,
     #[serde(default)]
     pub video: Option<tenrankai_video::VideoSettings>,
     #[serde(default)]

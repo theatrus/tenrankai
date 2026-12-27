@@ -37,6 +37,64 @@ impl TagMatch {
     }
 }
 
+/// The words in a text, in lower case
+pub fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Whether a text in lower case has a word that starts with `start`
+pub fn has_word(lower_case: &str, start: &str) -> bool {
+    lower_case
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word.starts_with(start))
+}
+
+/// Where the metadata of an image has a word. The places are kept apart
+/// because they need different permissions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WordMatch {
+    pub tag: bool,
+    pub keyword: bool,
+    /// In the title or the description
+    pub caption: bool,
+}
+
+impl WordMatch {
+    pub fn any(self) -> bool {
+        self.tag || self.keyword || self.caption
+    }
+}
+
+/// Title and description in lower case, for [`has_word`]
+fn caption_text(title: Option<&str>, description: Option<&str>) -> String {
+    format!(
+        "{}\n{}",
+        title.unwrap_or_default(),
+        description.unwrap_or_default()
+    )
+    .to_lowercase()
+}
+
+fn match_words(
+    starts: &[String],
+    tags: &[String],
+    keywords: &[String],
+    caption: &str,
+) -> Vec<WordMatch> {
+    starts
+        .iter()
+        .map(|start| WordMatch {
+            tag: tags.iter().any(|tag| has_word(tag, start)),
+            keyword: keywords.iter().any(|keyword| has_word(keyword, start)),
+            caption: has_word(caption, start),
+        })
+        .collect()
+}
+
 /// Trait for pluggable metadata storage backends
 ///
 /// Uses relative paths (strings) instead of filesystem paths to support
@@ -125,6 +183,33 @@ pub trait MetadataStorage: Send + Sync {
         Ok(found)
     }
 
+    /// Where these images have words that start with one of `starts`, which
+    /// are in lower case (see [`words`]). An image has one match for each of
+    /// them, in the same order. Images without any are left out.
+    async fn find_words(
+        &self,
+        starts: &[String],
+        relative_paths: Vec<String>,
+    ) -> Result<HashMap<String, Vec<WordMatch>>, MetadataStorageError> {
+        let mut found = HashMap::new();
+        for path in relative_paths {
+            let Some(metadata) = self.load(&path).await? else {
+                continue;
+            };
+            let caption = caption_text(metadata.title.as_deref(), metadata.description.as_deref());
+            let matches = match_words(
+                starts,
+                &normalize_tags(metadata.tags),
+                &normalize_tags(metadata.ai_keywords),
+                &caption,
+            );
+            if matches.iter().any(|m| m.any()) {
+                found.insert(path, matches);
+            }
+        }
+        Ok(found)
+    }
+
     /// Batch load metadata for multiple images
     async fn load_batch(
         &self,
@@ -137,5 +222,21 @@ pub trait MetadataStorage: Send + Sync {
             }
         }
         Ok(results)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_words_from_their_start() {
+        assert_eq!(
+            words(" Black & White, Zürich-2004 "),
+            ["black", "white", "zürich", "2004"]
+        );
+        assert!(words("?!").is_empty());
+        assert!(has_word("two boats", "boat"));
+        assert!(!has_word("a steamboat", "boat"));
     }
 }

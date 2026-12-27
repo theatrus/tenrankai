@@ -689,6 +689,17 @@ fn create_router(app_state: AppState, built_site: Arc<site::Site>) -> axum::Rout
             }),
         );
 
+        // All images that a search finds
+        router = router.route(
+            &format!("{}/_search", prefix),
+            axum::routing::get({
+                let name = name.clone();
+                move |state, query, auth| {
+                    gallery::search_handler_for_named(state, Path(name), query, auth)
+                }
+            }),
+        );
+
         // Image serving (legacy query parameter format)
         router = router.route(
             &format!("{}/image/{{*path}}", prefix),
