@@ -18,7 +18,7 @@ use tracing::{debug, error, info, warn};
 /// Bits of a [`Look`] that may differ between two copies of a photo. Another
 /// size, JPEG quality or brightness changes up to about 30, most of them in
 /// plain areas such as the sky; between different photos it is rarely below 40.
-const MAX_DIFFERENT_BITS: u32 = 32;
+pub(crate) const MAX_DIFFERENT_BITS: u32 = 32;
 
 /// An image with less difference between its darkest and brightest spot has no
 /// look of its own: all black frames look alike.
@@ -66,14 +66,12 @@ fn look(image: &GrayImage) -> Option<Look> {
     Some(look)
 }
 
+fn different_bits(a: &Look, b: &Look) -> u32 {
+    a.iter().zip(b).map(|(a, b)| (a ^ b).count_ones()).sum()
+}
+
 fn same_photo(a: &Candidate, b: &Candidate) -> bool {
-    let different: u32 = a
-        .look
-        .iter()
-        .zip(&b.look)
-        .map(|(a, b)| (a ^ b).count_ones())
-        .sum();
-    different <= MAX_DIFFERENT_BITS
+    different_bits(&a.look, &b.look) <= MAX_DIFFERENT_BITS
         // Taken at different times, they are two photos, such as a burst
         && !matches!((a.capture_date, b.capture_date), (Some(a), Some(b)) if a != b)
 }
@@ -138,7 +136,8 @@ impl Gallery {
         }
     }
 
-    /// Images that look alike, in groups with the largest image first. Covers
+    /// Images that look alike, in groups with the largest image first, but not
+    /// the groups that an owner decided to keep. Covers
     /// all folders, private ones too: only for people who may see everything.
     pub(crate) async fn duplicates(&self) -> Result<Vec<Vec<String>>, GalleryError> {
         let shown = self.images_to_compare().await;
@@ -161,9 +160,26 @@ impl Gallery {
                 .collect()
         };
         // Compares each image with each other one
-        tokio::task::spawn_blocking(move || group(candidates))
+        let groups = tokio::task::spawn_blocking(move || group(candidates))
             .await
-            .map_err(|e| GalleryError::ProcessingError(e.to_string()))
+            .map_err(|e| GalleryError::ProcessingError(e.to_string()))?;
+        self.without_kept(groups).await
+    }
+
+    /// For each of these images, the bits that differ from each of them. In a
+    /// group these can be more than the limit, as two images can be there
+    /// because both look like a third one.
+    pub(crate) async fn different_bits(&self, paths: &[String]) -> Vec<Vec<u32>> {
+        let fingerprints = self.fingerprints.read_all().await;
+        let looks: Vec<Look> = paths
+            .iter()
+            .map(|path| fingerprints.get(path).and_then(|f| f.look))
+            .map(Option::unwrap_or_default)
+            .collect();
+        looks
+            .iter()
+            .map(|a| looks.iter().map(|b| different_bits(a, b)).collect())
+            .collect()
     }
 
     /// All images but videos, and only the newest of the versions of an image
@@ -220,9 +236,16 @@ impl Gallery {
             }
             let look = match self.look_of(&path).await {
                 Ok(look) => look,
-                // Not again until the file changes
                 Err(e) => {
                     warn!("Failed to make a fingerprint of {}: {}", path, e);
+                    // The image may be fine if its storage is away, or if the
+                    // server is stopping: try again after the next rescan
+                    if self.shutdown_token.is_cancelled()
+                        || matches!(e, GalleryError::StorageError(_) | GalleryError::IoError(_))
+                    {
+                        continue;
+                    }
+                    // Broken: not again until the file changes
                     None
                 }
             };
@@ -265,14 +288,14 @@ impl Gallery {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::storage::FilesystemStorage;
     use image::{Rgb, RgbImage};
     use std::{path::Path, sync::Arc, time::Duration};
 
     /// Some soft shapes, different for each seed
-    fn photo(seed: u32, width: u32, height: u32) -> RgbImage {
+    pub(in crate::gallery) fn photo(seed: u32, width: u32, height: u32) -> RgbImage {
         let phase = seed as f32 * 1.7;
         RgbImage::from_fn(width, height, |x, y| {
             let (x, y) = (x as f32 / width as f32, y as f32 / height as f32);
@@ -285,13 +308,13 @@ mod tests {
         })
     }
 
-    fn write(source: &Path, path: &str, photo: &RgbImage) {
+    pub(in crate::gallery) fn write(source: &Path, path: &str, photo: &RgbImage) {
         let path = source.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         photo.save(path).unwrap();
     }
 
-    async fn gallery(source: &Path, cache: &Path) -> Arc<Gallery> {
+    pub(in crate::gallery) async fn gallery(source: &Path, cache: &Path) -> Arc<Gallery> {
         let gallery = Arc::new(Gallery::new(
             crate::GallerySystemConfig {
                 source_directory: source.display().to_string(),
@@ -307,7 +330,7 @@ mod tests {
         gallery
     }
 
-    async fn scan(gallery: &Arc<Gallery>) -> Vec<Vec<String>> {
+    pub(in crate::gallery) async fn scan(gallery: &Arc<Gallery>) -> Vec<Vec<String>> {
         gallery.clone().refresh_all_metadata().await.unwrap();
         gallery.look_for_duplicates().await;
         gallery.duplicates().await.unwrap()
@@ -385,6 +408,56 @@ mod tests {
         assert_eq!(
             group(vec![candidate("b", Some(1)), candidate("a", None)]),
             [["a", "b"]]
+        );
+    }
+
+    #[tokio::test]
+    async fn tries_again_after_the_storage_was_away() {
+        let source = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        write(source.path(), "one.jpg", &photo(1, 640, 480));
+        write(source.path(), "two.jpg", &photo(1, 640, 480));
+        std::fs::write(source.path().join("broken.jpg"), b"no image").unwrap();
+        let gallery = gallery(source.path(), cache.path()).await;
+        gallery.clone().refresh_all_metadata().await.unwrap();
+
+        let away = source.path().join("away");
+        std::fs::rename(source.path().join("two.jpg"), &away).unwrap();
+        gallery.look_for_duplicates().await;
+        assert!(gallery.fingerprints.get("one.jpg").await.is_some());
+        assert!(gallery.fingerprints.get("two.jpg").await.is_none());
+
+        std::fs::rename(&away, source.path().join("two.jpg")).unwrap();
+        gallery.look_for_duplicates().await;
+        assert_eq!(
+            gallery.duplicates().await.unwrap(),
+            [["one.jpg", "two.jpg"]]
+        );
+        // Broken, and that won't change
+        let broken = gallery.fingerprints.get("broken.jpg").await;
+        assert!(broken.is_none_or(|fingerprint| fingerprint.look.is_none()));
+    }
+
+    #[tokio::test]
+    async fn tells_how_much_the_images_of_a_chain_differ() {
+        let source = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let gallery = gallery(source.path(), cache.path()).await;
+        for (path, look) in [
+            ("a", [0, 0, 0, 0]),
+            ("b", [u64::MAX >> 40, 0, 0, 0]),
+            ("c", [u64::MAX >> 16, 0, 0, 0]),
+        ] {
+            let fingerprint = Fingerprint {
+                modified: None,
+                look: Some(look),
+            };
+            gallery.fingerprints.insert(path.into(), fingerprint).await;
+        }
+        let paths = ["a", "b", "c"].map(String::from);
+        assert_eq!(
+            gallery.different_bits(&paths).await,
+            [[0, 24, 48], [24, 0, 24], [48, 24, 0]]
         );
     }
 }

@@ -4,6 +4,7 @@ import { Dashboard } from '@pages/Dashboard';
 import { Users } from '@pages/Users';
 import { Galleries } from '@pages/Galleries';
 import { Roles } from '@pages/Roles';
+import { Duplicates } from '@pages/Duplicates';
 import { Theme } from '@pages/Theme';
 
 export function App() {
@@ -15,6 +16,7 @@ export function App() {
           <Route path="users" element={<Users />} />
           <Route path="galleries" element={<Galleries />} />
           <Route path="galleries/:name" element={<Galleries />} />
+          <Route path="galleries/:name/duplicates" element={<Duplicates />} />
           <Route path="galleries/:name/folders/*" element={<Galleries />} />
           <Route path="roles" element={<Roles />} />
           <Route path="theme" element={<Theme />} />

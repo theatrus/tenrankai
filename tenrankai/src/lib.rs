@@ -544,6 +544,18 @@ fn create_router(app_state: AppState, built_site: Arc<site::Site>) -> axum::Rout
             )
             // Image management (site determined from host)
             .route(
+                "/_admin/api/galleries/{gallery}/duplicates",
+                axum::routing::get(admin::list_duplicates),
+            )
+            .route(
+                "/_admin/api/galleries/{gallery}/duplicates/keep-all",
+                axum::routing::post(admin::keep_all_duplicates),
+            )
+            .route(
+                "/_admin/api/galleries/{gallery}/duplicates/delete",
+                axum::routing::post(admin::delete_duplicates),
+            )
+            .route(
                 "/_admin/api/galleries/{gallery}/images",
                 axum::routing::delete(admin::delete_gallery_images_resolved),
             )

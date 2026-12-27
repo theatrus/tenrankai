@@ -649,3 +649,51 @@ body {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+.duplicate-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+}
+
+.duplicate-image {
+  min-width: 0;
+  max-width: 480px;
+  overflow-wrap: anywhere;
+}
+
+.duplicate-image img {
+  display: block;
+  width: 100%;
+  height: 260px;
+  object-fit: contain;
+  margin-bottom: 0.5rem;
+}
+
+.duplicate-image-delete img {
+  opacity: 0.45;
+}
+
+.duplicate-image dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.125rem 0.75rem;
+  margin: 0.5rem 0;
+  font-size: 0.875rem;
+}
+
+.duplicate-image dt {
+  color: var(--color-text-muted);
+}
+
+.duplicate-image dd {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.duplicate-warning {
+  margin: 0.5rem 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-warning);
+}

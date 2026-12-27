@@ -115,6 +115,7 @@ export interface VideoSettings {
 
 export interface SiteGalleryInfo {
   allow_video_embedding?: boolean;
+  find_duplicates?: boolean;
   video?: VideoSettings | null;
   name: string;
   url_prefix: string;
@@ -133,6 +134,7 @@ export interface SiteGalleryListResponse {
 
 export interface CreateGalleryRequest {
   allow_video_embedding?: boolean;
+  find_duplicates?: boolean;
   enable_video?: boolean;
   video?: VideoSettings | null;
   name: string;
@@ -223,6 +225,41 @@ export interface DeleteImagesResponse {
   success: boolean;
   deleted_count: number;
   errors: string[];
+}
+
+export interface DuplicateImage {
+  path: string;
+  image_url: string;
+  detail_url: string;
+  width: number;
+  height: number;
+  size: number;
+  capture_date: string | null;
+  modification_date: string | null;
+  has_location: boolean;
+  caption: string | null;
+  tags: string[];
+  comments: number;
+  keep_because: string | null;
+}
+
+export interface DuplicateGroup {
+  images: DuplicateImage[];
+  different_bits: number[][];
+}
+
+export interface DuplicatesResponse {
+  enabled: boolean;
+  looking: boolean;
+  total: number;
+  max_different_bits: number;
+  groups: DuplicateGroup[];
+}
+
+export interface DeleteDuplicatesRequest {
+  keep: string;
+  delete: string[];
+  move_details: boolean;
 }
 
 export interface HideImagesRequest {
@@ -427,6 +464,14 @@ export const api = {
   // Image Management (resolved - site determined from host)
   hideImages: (gallery: string, folderPath: string, data: HideImagesRequest) =>
     request<HideImagesResponse>('POST', `/galleries/${gallery}/folders/${encodeURIComponent(folderPath || '_root')}/images/hide`, data),
+
+  // Duplicates
+  listDuplicates: (gallery: string, limit: number) =>
+    request<DuplicatesResponse>('GET', `/galleries/${gallery}/duplicates?limit=${limit}`),
+  keepAllDuplicates: (gallery: string, paths: string[]) =>
+    request<void>('POST', `/galleries/${gallery}/duplicates/keep-all`, { paths }),
+  deleteDuplicates: (gallery: string, data: DeleteDuplicatesRequest) =>
+    request<void>('POST', `/galleries/${gallery}/duplicates/delete`, data),
 
   moveImages: (gallery: string, folderPath: string, data: MoveImagesRequest) =>
     request<MoveImagesResponse>('POST', `/galleries/${gallery}/folders/${encodeURIComponent(folderPath || '_root')}/images/move`, data),
