@@ -55,8 +55,8 @@ fn ftyp_brands(data: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
     let size = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
     let end = size.clamp(12, data.len());
     let major = std::iter::once(&data[8..12]);
-    let compatible = data.get(16..end).unwrap_or_default().chunks_exact(4);
-    Some(major.chain(compatible))
+    let (compatible, _) = data.get(16..end).unwrap_or_default().as_chunks::<4>();
+    Some(major.chain(compatible.iter().map(|brand| brand.as_slice())))
 }
 
 pub fn is_avif_format(data: &[u8]) -> bool {

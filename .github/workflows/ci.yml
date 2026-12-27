@@ -32,7 +32,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
-        toolchain: "1.97.1"
+        toolchain: "1.101.0"
     - name: Test video processing with real codecs
       run: cargo test --locked -p tenrankai-video
     - name: Check video prerequisite smoke test
@@ -117,7 +117,7 @@ jobs:
     - name: Install Rust (use rust-toolchain.toml)
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
-        toolchain: "1.97.1"
+        toolchain: "1.101.0"
       # Note: When rust-toolchain.toml is present, it takes precedence
       # The 'with' section is ignored when rust-toolchain.toml exists
 
@@ -197,7 +197,7 @@ jobs:
     - name: Install Rust (use rust-toolchain.toml)
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
-        toolchain: "1.97.1"
+        toolchain: "1.101.0"
 
     - name: Cache cargo registry
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

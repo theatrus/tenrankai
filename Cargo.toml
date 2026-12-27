@@ -107,7 +107,6 @@ num_cpus = "1.16"
 
 # Logging
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-env_logger = "0.11"
 
 # Testing
 axum-test = "21.0"

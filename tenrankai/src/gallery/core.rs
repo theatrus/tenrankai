@@ -1296,6 +1296,14 @@ pub(crate) struct ImageMetadataWithSize {
     pub color_profile: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BreadcrumbItem {
+    pub name: String,
+    pub display_name: String,
+    pub path: String,
+    pub is_current: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1578,12 +1586,4 @@ mod tests {
             ["private/c.jpg", "public/a.jpg", "public/secret/b.jpg"]
         );
     }
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct BreadcrumbItem {
-    pub name: String,
-    pub display_name: String,
-    pub path: String,
-    pub is_current: bool,
 }

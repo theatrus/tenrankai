@@ -326,9 +326,12 @@ fn tiff_field(data: &[u8], ifd: usize, tag: u16, big_endian: bool) -> Option<&[u
     };
     let (count, fields) = data.get(ifd..)?.split_first_chunk::<2>()?;
     fields
-        .chunks_exact(12)
+        .as_chunks::<12>()
+        .0
+        .iter()
         .take(usize::from(read_u16(*count)))
         .find(|field| read_u16([field[0], field[1]]) == tag)
+        .map(|field| field.as_slice())
 }
 
 fn write_xmp(metadata: &GainMapMetadata) -> String {
