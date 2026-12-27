@@ -36,6 +36,7 @@ tenrankai-metadata.workspace = true
 seiza.workspace = true
 tenrankai-storage.workspace = true
 tenrankai-users.workspace = true
+tenrankai-faces.workspace = true
 tenrankai-video.workspace = true
 
 # Shared workspace dependencies
@@ -131,6 +132,10 @@ image.workspace = true
 [[test]]
 name = "gallery_integration_tests"
 path = "../tests/gallery_integration_tests.rs"
+
+[[test]]
+name = "hide_faces_tests"
+path = "../tests/hide_faces_tests.rs"
 
 [[test]]
 name = "posts_integration"

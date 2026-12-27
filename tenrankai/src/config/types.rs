@@ -230,6 +230,9 @@ pub struct GallerySystemConfig {
     /// Look for images that are in the gallery more than once (default: false)
     #[serde(default)]
     pub find_duplicates: bool,
+    /// Hide faces in every image of this gallery
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_faces: Option<tenrankai_faces::HideFaces>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

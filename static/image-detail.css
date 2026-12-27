@@ -2245,3 +2245,51 @@ a.keyword-tag:hover {
     padding: 1rem;
     text-align: center;
 }
+
+/* Checking which faces a gallery hides */
+.face-check {
+  margin: 1rem 0;
+}
+
+.face-check-image {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.face-check-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 80vh;
+}
+
+.face-check-box {
+  position: absolute;
+  border: 2px solid var(--link-color);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.face-check-box button {
+  position: absolute;
+  top: -0.75rem;
+  right: -0.75rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--link-color);
+  color: var(--bg-primary);
+  cursor: pointer;
+}
+
+.face-check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}

@@ -8,6 +8,7 @@ pub mod composite;
 pub mod config;
 pub mod copyright;
 pub mod email;
+pub mod faces_api;
 pub mod favicon;
 pub mod gallery;
 pub mod logging;
@@ -878,6 +879,36 @@ fn create_router(app_state: AppState, built_site: Arc<site::Site>) -> axum::Rout
                 }
             }),
         );
+
+        if gallery.hides_faces() {
+            let faces = format!("/api/gallery/{}/faces/{{*path}}", name);
+            let uncovered = format!("/api/gallery/{}/uncovered/{{*path}}", name);
+            router = router
+                .route(
+                    &faces,
+                    axum::routing::get({
+                        let name = name.clone();
+                        move |state, path: Path<String>, auth| {
+                            faces_api::get_faces(state, Path((name, path.0)), auth)
+                        }
+                    })
+                    .put({
+                        let name = name.clone();
+                        move |state, path: Path<String>, auth, body| {
+                            faces_api::save_faces(state, Path((name, path.0)), auth, body)
+                        }
+                    }),
+                )
+                .route(
+                    &uncovered,
+                    axum::routing::get({
+                        let name = name.clone();
+                        move |state, path: Path<String>, auth| {
+                            faces_api::uncovered_image(state, Path((name, path.0)), auth)
+                        }
+                    }),
+                );
+        }
 
         // API route for image metadata (get/update)
         router = router.route(

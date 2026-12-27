@@ -1,6 +1,6 @@
 use crate::{
     ApiResponse,
-    gallery::{Gallery, GalleryError},
+    gallery::{Gallery, GalleryError, faces::placeholder},
     storage::{ObjectMetadata, StorageError},
 };
 use axum::{
@@ -28,9 +28,7 @@ fn check_conditional_request(
         // Handle both quoted and unquoted ETags
         let inm_clean = inm_str.trim().trim_matches('"');
         let etag_clean = current_etag.trim().trim_matches('"');
-        if inm_clean == etag_clean || inm_str == "*" {
-            return true;
-        }
+        return inm_clean == etag_clean || inm_str == "*";
     }
 
     // Check If-Modified-Since (date comparison)
@@ -109,6 +107,10 @@ impl Gallery {
 
         // Handle resized images
         if let Some(size) = size.as_deref() {
+            if let Err(e) = self.apply_face_checks(relative_path).await {
+                error!("Failed to read the face checks of {}: {}", relative_path, e);
+                return placeholder(&e);
+            }
             let mut output_format = self.determine_output_format(accept_header, relative_path);
             if output_format == super::types::OutputFormat::WebP
                 && self.jpeg_has_gain_map(relative_path).await.unwrap_or(true)
@@ -133,10 +135,9 @@ impl Gallery {
                         .map(|tc| tc.tile_size)
                         .unwrap_or(1024);
 
-                    let cache_filename = crate::gallery::cache::generate_tile_cache_filename(
+                    let cache_filename = self.tile_cache_filename(
                         relative_path,
-                        x,
-                        y,
+                        (x, y),
                         tile_size,
                         is_retina_tile,
                         output_format.extension(),
@@ -170,6 +171,7 @@ impl Gallery {
                                 .serve_image_derivative(&cache_filename, mime_type, request_headers)
                                 .await;
                         }
+                        Err(e) if self.hides_faces() => return self.not_shown(&e, relative_path),
                         Err(e) => {
                             error!("Failed to generate tile: {}", e);
                             return ApiResponse::InternalServerError.into_response();
@@ -220,6 +222,7 @@ impl Gallery {
                         Err(crate::gallery::GalleryError::StorageError(
                             StorageError::NotFound(_),
                         )) => return ApiResponse::ImageNotFound.into_response(),
+                        Err(e) if self.hides_faces() => return self.not_shown(&e, relative_path),
                         Err(e) => {
                             error!("Failed to resize image: {}", e);
                             return ApiResponse::InternalServerError.into_response();
@@ -243,6 +246,13 @@ impl Gallery {
         response
     }
 
+    fn not_shown(&self, error: &GalleryError, path: &str) -> Response {
+        if !matches!(error, GalleryError::FacesNotChecked) {
+            error!("Failed to hide faces in {}: {}", path, error);
+        }
+        placeholder(error)
+    }
+
     async fn serve_image_derivative(
         &self,
         cache_key: &str,
@@ -255,6 +265,13 @@ impl Gallery {
         response
             .headers_mut()
             .append(header::VARY, axum::http::HeaderValue::from_static("Accept"));
+        if self.hides_faces() {
+            // Ask each time: an owner may have hidden another face
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-cache"),
+            );
+        }
         response
     }
 
@@ -264,6 +281,18 @@ impl Gallery {
         path: &str,
         request_headers: &HeaderMap,
     ) -> Response {
+        let mut response = self.stream_from_source(path, request_headers).await;
+        if self.hides_faces() {
+            // Only owners get here. A shared cache must not keep it for others.
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("private, no-store"),
+            );
+        }
+        response
+    }
+
+    async fn stream_from_source(&self, path: &str, request_headers: &HeaderMap) -> Response {
         // Determine MIME type from path
         let mime_type = mime_guess::from_path(path)
             .first_or_octet_stream()

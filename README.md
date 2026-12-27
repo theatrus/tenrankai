@@ -24,6 +24,7 @@ The name "Tenrankai" (展覧会) is Japanese for "exhibition" or "gallery show",
 - **Multiple Format Support**: Automatic WebP delivery for supported browsers with JPEG fallback, PNG support with transparency preservation
 - **Optional AVIF Support**: Full HDR AVIF encoding/decoding with gain map preservation for HDR tone mapping (when built with AVIF feature)
 - **Color Profile Preservation**: Full ICC profile support for JPEG, PNG, WebP, and AVIF, including Display P3
+- **Hiding Faces**: Cover the faces in all images of a gallery, found on your own server with a model that comes with it ([YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), MIT license)
 - **Copyright Watermarking**: Intelligent watermark placement with automatic text color selection
 - **Markdown Support**: Folder descriptions and image captions via markdown files
 - **Hidden Folders**: Hide folders from listings while keeping them accessible via direct URL

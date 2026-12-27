@@ -241,7 +241,12 @@ impl Gallery {
                     // The image may be fine if its storage is away, or if the
                     // server is stopping: try again after the next rescan
                     if self.shutdown_token.is_cancelled()
-                        || matches!(e, GalleryError::StorageError(_) | GalleryError::IoError(_))
+                        || matches!(
+                            e,
+                            GalleryError::StorageError(_)
+                                | GalleryError::IoError(_)
+                                | GalleryError::FacesNotChecked
+                        )
                     {
                         continue;
                     }

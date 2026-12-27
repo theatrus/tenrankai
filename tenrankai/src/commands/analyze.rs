@@ -250,26 +250,7 @@ async fn get_image_for_analysis(
     gallery: &Gallery,
     relative_path: &str,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    // Try to get cached medium-sized image first (more efficient for API)
-    let cache_filename = gallery.generate_cache_filename(relative_path, "medium", "jpg", false);
-
-    if gallery
-        .cache_storage()
-        .exists(&cache_filename)
-        .await
-        .unwrap_or(false)
-    {
-        debug!("Using cached medium image for analysis");
-        return Ok(gallery
-            .cache_storage()
-            .read(&cache_filename)
-            .await?
-            .to_vec());
-    }
-
-    // Fall back to original image using source storage
-    debug!("Using original image for analysis");
-    Ok(gallery.source_storage().read(relative_path).await?.to_vec())
+    Ok(gallery.image_for_analysis(relative_path).await?)
 }
 
 /// Truncate a string for display

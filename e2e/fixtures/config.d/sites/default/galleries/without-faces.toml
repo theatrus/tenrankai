@@ -1,0 +1,9 @@
+name = "without-faces"
+url_prefix = "/faces"
+source_directory = "face-photos"
+cache_directory = "faces"
+image_indexing = "filename"
+grid_mode = "square"
+
+[hide_faces]
+style = "solid"

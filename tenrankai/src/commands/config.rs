@@ -305,6 +305,7 @@ pub async fn handle_add_gallery_command(
         grid_mode: Default::default(),
         max_columns: None,
         find_duplicates: false,
+        hide_faces: None,
     };
 
     storage

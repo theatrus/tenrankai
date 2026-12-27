@@ -4,7 +4,9 @@ pub mod types;
 
 pub use error::MetadataStorageError;
 pub use providers::{SidecarMetadataStorage, StorageMetadataBackend};
-pub use types::{AstroObject, AstroSolution, Comment, ImageUserMetadata, PickStatus};
+pub use types::{
+    AstroObject, AstroSolution, Comment, FaceBox, FaceCheck, ImageUserMetadata, PickStatus,
+};
 
 use async_trait::async_trait;
 use std::collections::{HashMap, HashSet};
@@ -64,6 +66,32 @@ pub trait MetadataStorage: Send + Sync {
         // Default: read-modify-write through the full metadata round trip
         let mut metadata = self.load(relative_path).await?.unwrap_or_default();
         metadata.astro = astro.cloned();
+        self.save(relative_path, &metadata).await
+    }
+
+    /// The face checks of an image, straight from storage. Unlike `load`, a
+    /// sidecar that can't be read is an error: without it, a face that an owner
+    /// marked would show.
+    async fn load_face_checks(
+        &self,
+        relative_path: &str,
+    ) -> Result<Vec<FaceCheck>, MetadataStorageError> {
+        Ok(self
+            .load(relative_path)
+            .await?
+            .unwrap_or_default()
+            .face_checks)
+    }
+
+    /// Save the face checks without touching anything else. Fails if the
+    /// sidecar is there but can't be read.
+    async fn save_face_checks(
+        &self,
+        relative_path: &str,
+        face_checks: Vec<FaceCheck>,
+    ) -> Result<(), MetadataStorageError> {
+        let mut metadata = self.load(relative_path).await?.unwrap_or_default();
+        metadata.face_checks = face_checks;
         self.save(relative_path, &metadata).await
     }
 

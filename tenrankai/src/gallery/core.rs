@@ -1048,7 +1048,7 @@ impl Gallery {
             }
         }
 
-        resolve(config)
+        resolve(config).map(|permissions| self.limit_permissions(permissions))
     }
 
     /// Whether `permissions` keep this image from someone because it is hidden.

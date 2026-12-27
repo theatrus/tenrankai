@@ -184,6 +184,8 @@ export interface ImageDetailData {
   tile_config?: TileConfig;
   /** Whether this image is hidden (only set for users who can see hidden images) */
   is_hidden?: boolean;
+  /** Whether the gallery hides faces (only set for owners) */
+  hides_faces?: boolean;
   share_url?: string;
   base_url?: string;
 }

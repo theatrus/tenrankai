@@ -192,6 +192,13 @@ function prepareFixtures() {
   copyFileSync(join(videoRoot, 'clips', 'scene.mov'), join(videoRoot, 'archives', 'private', 'secret.mov'));
   writeFileSync(join(videoRoot, 'clips', 'broken.mov'), 'This is not a video file.');
 
+  // The specs change which faces are hidden, so start without a sidecar.
+  const faceRoot = join(HERE, 'fixtures', 'face-photos');
+  rmSync(faceRoot, { recursive: true, force: true });
+  mkdirSync(join(faceRoot, 'people'), { recursive: true });
+  writeFileSync(join(faceRoot, 'people', '_folder.md'), `+++\ntitle = "People"\n${permissions}+++\n`);
+  copyFileSync(join(HERE, '..', 'tenrankai-faces', 'testdata', 'face.jpg'), join(faceRoot, 'people', 'face.jpg'));
+
   // Seed the admin user with no passkeys; the passkey/interactive specs register
   // one through the UI. The TOML backend reloads this on change.
   writeFileSync(

@@ -4,6 +4,7 @@ mod core;
 pub(crate) mod duplicate_choices;
 pub(crate) mod duplicates;
 mod error;
+mod faces;
 mod folder_file;
 pub mod grouping;
 mod handlers;
@@ -19,9 +20,10 @@ mod video_http;
 pub use video_http::video_handler_for_named;
 
 // Re-export public items
-pub use cache::{CacheFile, CacheFileKind, MAX_TILE_DIMENSION, generate_tile_cache_filename};
+pub use cache::{CacheFile, CacheFileKind, MAX_TILE_DIMENSION};
 pub use core::BreadcrumbItem;
 pub use error::GalleryError;
+pub use faces::ImageFaces;
 pub use handlers::{
     DownloadFolderQuery, download_folder_handler, gallery_handler_for_named,
     gallery_root_handler_for_named, image_detail_handler_for_named, image_handler_for_named,
@@ -43,6 +45,7 @@ use crate::cache::PersistentCache;
 use tokio_util::sync::CancellationToken;
 use tracing::error;
 use tracing::info;
+use tracing::warn;
 
 use crate::storage::DynStorage;
 
@@ -92,6 +95,11 @@ pub struct Gallery {
     pub(crate) fingerprints_running: Mutex<()>,
     /// Held while an owner's choice about duplicates is carried out
     pub(crate) duplicates_lock: Mutex<()>,
+    /// The face checks that the cached files of an image were made with, and
+    /// when the sidecar was last read
+    pub(crate) face_checks_applied:
+        RwLock<std::collections::HashMap<String, (String, std::time::Instant)>>,
+    pub(crate) saving_face_checks: Mutex<()>,
     pub(crate) video_records: RwLock<std::collections::HashMap<String, video::VideoRecord>>,
     pub(crate) video_wakeup: tokio::sync::Notify,
     pub(crate) video_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -99,10 +107,16 @@ pub struct Gallery {
 
 impl Gallery {
     pub fn new(
-        config: crate::GallerySystemConfig,
+        mut config: crate::GallerySystemConfig,
         source_storage: DynStorage,
         cache_storage: DynStorage,
     ) -> Self {
+        if config.hide_faces.is_some() && config.video.take().is_some() {
+            warn!(
+                "Gallery '{}' hides faces, which doesn't work for videos: leaving them out",
+                config.name
+            );
+        }
         // Parse the source_directory URL to get the path (for filesystem security checks)
         // For filesystem: actual path. For S3: use empty path (security handled by storage abstraction)
         let source_path = crate::storage::StorageUrl::parse(&config.source_directory)
@@ -141,6 +155,8 @@ impl Gallery {
             fingerprints: PersistentCache::new("fingerprints.json"),
             fingerprints_running: Mutex::new(()),
             duplicates_lock: Mutex::new(()),
+            face_checks_applied: RwLock::new(std::collections::HashMap::new()),
+            saving_face_checks: Mutex::new(()),
             video_records: RwLock::new(std::collections::HashMap::new()),
             video_wakeup: tokio::sync::Notify::new(),
             video_task: Mutex::new(None),

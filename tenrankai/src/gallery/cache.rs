@@ -12,7 +12,7 @@ use tracing::{debug, error, info, warn};
 /// Cache files of one image to check and delete at a time
 const PARALLEL_CACHE_DELETIONS: usize = 32;
 
-/// Generate a tile cache filename that includes readable tile coordinates
+#[cfg(test)]
 pub fn generate_tile_cache_filename(
     path: &str,
     tile_x: u32,
@@ -20,6 +20,18 @@ pub fn generate_tile_cache_filename(
     tile_size: u32,
     is_retina: bool,
     format: &str,
+) -> String {
+    tile_cache_filename(path, (tile_x, tile_y), tile_size, is_retina, format, "")
+}
+
+/// Generate a tile cache filename that includes readable tile coordinates
+pub(super) fn tile_cache_filename(
+    path: &str,
+    (tile_x, tile_y): (u32, u32),
+    tile_size: u32,
+    is_retina: bool,
+    format: &str,
+    faces_revision: &str,
 ) -> String {
     use sha2::{Digest, Sha256};
 
@@ -37,6 +49,7 @@ pub fn generate_tile_cache_filename(
     hasher.update(path);
     hasher.update(&cache_key);
     hasher.update(jpeg_derivative_revision(path, format));
+    hasher.update(faces_revision);
     let hash = hex::encode(hasher.finalize());
 
     // Make the filename somewhat readable
@@ -431,6 +444,7 @@ impl Gallery {
         let mut hasher = Sha256::new();
         hasher.update(path);
         hasher.update(size);
+        hasher.update(self.faces_revision());
         hex::encode(hasher.finalize())
     }
 
@@ -480,6 +494,24 @@ impl Gallery {
         cache_type.filename(Some(&hash))
     }
 
+    pub(crate) fn tile_cache_filename(
+        &self,
+        path: &str,
+        (tile_x, tile_y): (u32, u32),
+        tile_size: u32,
+        is_retina: bool,
+        format: &str,
+    ) -> String {
+        tile_cache_filename(
+            path,
+            (tile_x, tile_y),
+            tile_size,
+            is_retina,
+            format,
+            &self.faces_revision(),
+        )
+    }
+
     pub(crate) fn resized_cache_hashes(
         &self,
         image_path: &str,
@@ -520,10 +552,9 @@ impl Gallery {
             for tile_x in 0..grid {
                 for is_retina in [false, true] {
                     for format in CACHE_FORMATS {
-                        filenames.push(generate_tile_cache_filename(
+                        filenames.push(self.tile_cache_filename(
                             image_path,
-                            tile_x,
-                            tile_y,
+                            (tile_x, tile_y),
                             tile_config.tile_size,
                             is_retina,
                             format,
@@ -661,13 +692,21 @@ impl Gallery {
             return true;
         }
 
-        let is_ready = sizes.iter().all(|size| {
-            let coverage = self.check_format_coverage_fast(relative_path, *size, cache_files);
-            coverage
-                .missing_formats(relative_path)
-                .into_iter()
-                .all(|format| !allowed_formats.contains(&format))
-        });
+        // Images that wait for a face check stay in the listing, so that owners
+        // can find them.
+        let waits_for_check = self
+            .config
+            .hide_faces
+            .as_ref()
+            .is_some_and(|settings| settings.check_first);
+        let is_ready = waits_for_check
+            || sizes.iter().all(|size| {
+                let coverage = self.check_format_coverage_fast(relative_path, *size, cache_files);
+                coverage
+                    .missing_formats(relative_path)
+                    .into_iter()
+                    .all(|format| !allowed_formats.contains(&format))
+            });
 
         if tenrankai_video::is_video_path(relative_path) {
             return self
@@ -703,6 +742,8 @@ impl Gallery {
         if !self.is_image(relative_path) {
             return Ok(());
         }
+
+        self.apply_face_checks(relative_path).await?;
 
         let sizes = self.get_pregenerate_sizes();
         let allowed_formats = self
@@ -772,6 +813,7 @@ impl Gallery {
                 );
                 Ok(())
             }
+            Err(super::GalleryError::FacesNotChecked) => Ok(()),
             Err(e) => {
                 error!("Failed to generate cache for {}: {}", relative_path, e);
                 Err(e)
@@ -825,10 +867,9 @@ impl Gallery {
             };
         // Fast check: see if tiles already exist using the cache_files set
         // We check for tile (0,0) as a representative - if it exists, all tiles should exist
-        let first_tile_filename = generate_tile_cache_filename(
+        let first_tile_filename = self.tile_cache_filename(
             relative_path,
-            0,
-            0,
+            (0, 0),
             tile_size,
             false, // non-retina
             format.extension(),
@@ -857,6 +898,7 @@ impl Gallery {
                     grid, grid, relative_path
                 );
             }
+            Err(super::GalleryError::FacesNotChecked) => {}
             Err(e) => {
                 warn!("Failed to pre-generate tiles for {}: {}", relative_path, e);
             }
@@ -1139,7 +1181,7 @@ impl Gallery {
                 Some(tile_size) => image_paths
                     .iter()
                     .map(|path| {
-                        generate_tile_cache_filename(path, x, y, tile_size, is_retina, &format)
+                        self.tile_cache_filename(path, (x, y), tile_size, is_retina, &format)
                     })
                     .collect(),
                 None => HashSet::new(),
@@ -1183,6 +1225,7 @@ impl Gallery {
             .resized_cache_filenames(image_path, ImageSize::ALL)
             .collect();
         filenames.extend(self.tile_cache_filenames(image_path).await);
+        self.remove_found_faces(image_path).await;
 
         // In parallel: tiles alone can be hundreds of names, and each check is
         // a request when the cache is on S3.

@@ -131,6 +131,8 @@ struct TomlMetadata {
     pub ai_analyzed_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub astro: Option<crate::types::AstroSolution>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub face_checks: Vec<crate::FaceCheck>,
 }
 
 impl StorageMetadataBackend {
@@ -294,6 +296,26 @@ impl StorageMetadataBackend {
         }
     }
 
+    /// Like `read_toml_file`, but tells a missing file from one that can't be read
+    async fn read_toml_strictly(
+        &self,
+        image_path: &str,
+    ) -> Result<Option<TomlMetadata>, MetadataStorageError> {
+        match self
+            .storage
+            .read_to_string(&Self::get_toml_path(image_path))
+            .await
+        {
+            Ok(content) => toml_edit::de::from_str(&content)
+                .map(Some)
+                .map_err(|e| MetadataStorageError::Serialization(e.to_string())),
+            Err(tenrankai_storage::StorageError::NotFound(_)) => Ok(None),
+            Err(e) => Err(MetadataStorageError::Io(std::io::Error::other(
+                e.to_string(),
+            ))),
+        }
+    }
+
     /// Write .md sidecar file
     async fn write_md_file(
         &self,
@@ -373,7 +395,8 @@ impl StorageMetadataBackend {
             || !toml_data.tags.is_empty()
             || !toml_data.ai_keywords.is_empty()
             || toml_data.ai_alt_text.is_some()
-            || toml_data.astro.is_some();
+            || toml_data.astro.is_some()
+            || !toml_data.face_checks.is_empty();
 
         if !has_content {
             // Nothing to write, delete file if it exists
@@ -444,6 +467,7 @@ impl StorageMetadataBackend {
             metadata.ai_alt_text = toml.ai_alt_text;
             metadata.ai_analyzed_at = toml.ai_analyzed_at;
             metadata.astro = toml.astro;
+            metadata.face_checks = toml.face_checks;
         }
 
         Some(metadata)
@@ -486,6 +510,7 @@ impl StorageMetadataBackend {
             ai_alt_text: metadata.ai_alt_text.clone(),
             ai_analyzed_at: metadata.ai_analyzed_at,
             astro: metadata.astro.clone(),
+            face_checks: metadata.face_checks.clone(),
         };
 
         (frontmatter, metadata.description.clone(), toml_data)
@@ -588,6 +613,32 @@ impl MetadataStorage for StorageMetadataBackend {
         // Only the app-managed .toml is touched; the .md stays untouched
         let mut toml_data = self.read_toml_file(relative_path).await.unwrap_or_default();
         toml_data.astro = astro.cloned();
+        self.write_toml_file(relative_path, &toml_data).await?;
+        self.invalidate(relative_path);
+        Ok(())
+    }
+
+    async fn load_face_checks(
+        &self,
+        relative_path: &str,
+    ) -> Result<Vec<crate::FaceCheck>, MetadataStorageError> {
+        Ok(self
+            .read_toml_strictly(relative_path)
+            .await?
+            .unwrap_or_default()
+            .face_checks)
+    }
+
+    async fn save_face_checks(
+        &self,
+        relative_path: &str,
+        face_checks: Vec<crate::FaceCheck>,
+    ) -> Result<(), MetadataStorageError> {
+        let mut toml_data = self
+            .read_toml_strictly(relative_path)
+            .await?
+            .unwrap_or_default();
+        toml_data.face_checks = face_checks;
         self.write_toml_file(relative_path, &toml_data).await?;
         self.invalidate(relative_path);
         Ok(())
@@ -761,6 +812,37 @@ mod tests {
         assert_eq!(boat["saved.jpg"], only(false, true));
         assert_eq!(boat["read.jpg"], only(true, true));
         assert!(backend.find_tag("sand", paths).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn face_checks_survive_other_edits_and_a_broken_sidecar_is_an_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let backend = StorageMetadataBackend::new(create_test_storage(directory.path()));
+        let checks = vec![crate::FaceCheck {
+            sha256: "abc".into(),
+            faces: vec![crate::FaceBox {
+                x: 0.25,
+                y: 0.5,
+                width: 0.125,
+                height: 0.25,
+            }],
+        }];
+        assert!(backend.load_face_checks("a.jpg").await.unwrap().is_empty());
+        backend
+            .save_face_checks("a.jpg", checks.clone())
+            .await
+            .unwrap();
+
+        let mut metadata = backend.load("a.jpg").await.unwrap().unwrap();
+        metadata.tags = vec!["sea".into()];
+        backend.save("a.jpg", &metadata).await.unwrap();
+        metadata.tags.clear();
+        backend.save("a.jpg", &metadata).await.unwrap();
+        assert_eq!(backend.load_face_checks("a.jpg").await.unwrap(), checks);
+
+        std::fs::write(directory.path().join("a.toml"), "face_checks = [").unwrap();
+        assert!(backend.load_face_checks("a.jpg").await.is_err());
+        assert!(backend.save_face_checks("a.jpg", vec![]).await.is_err());
     }
 
     #[tokio::test]

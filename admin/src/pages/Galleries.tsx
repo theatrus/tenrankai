@@ -456,6 +456,7 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
       name: gallerySettings.name,
       allow_video_embedding: gallerySettings.allow_video_embedding ?? true,
       find_duplicates: gallerySettings.find_duplicates ?? false,
+      hide_faces: gallerySettings.hide_faces ?? null,
       enable_video: !!gallerySettings.video,
       video: gallerySettings.video,
       url_prefix: gallerySettings.url_prefix,
@@ -764,6 +765,55 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
               <Link to={`/galleries/${name}/duplicates`} className="btn btn-secondary" style={{ marginTop: '0.5rem' }}>
                 Show duplicates
               </Link>
+            )}
+          </div>
+
+          <div className="form-group" style={{ marginTop: '1rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={!!gallerySettings.hide_faces}
+                onChange={(e) =>
+                  updateGallerySettings({ hide_faces: e.target.checked ? { style: 'solid', check_first: false } : null })
+                }
+              />
+              <strong>Hide faces</strong>
+            </label>
+            <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
+              Cover the faces in all images, on this server. It can miss some, so look through the images: owners can
+              correct each one on its page. Only owners can download originals, and videos are left out.
+            </small>
+            {gallerySettings.hide_faces && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
+                <label>
+                  Cover with{' '}
+                  <select
+                    className="form-input"
+                    style={{ width: 'auto', display: 'inline-block' }}
+                    value={gallerySettings.hide_faces.style ?? 'solid'}
+                    onChange={(e) =>
+                      updateGallerySettings({
+                        hide_faces: { ...gallerySettings.hide_faces, style: e.target.value as 'solid' | 'mosaic' },
+                      })
+                    }
+                  >
+                    <option value="solid">One colour (safest)</option>
+                    <option value="mosaic">Large blocks</option>
+                  </select>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={gallerySettings.hide_faces.check_first ?? false}
+                    onChange={(e) =>
+                      updateGallerySettings({
+                        hide_faces: { ...gallerySettings.hide_faces, check_first: e.target.checked },
+                      })
+                    }
+                  />
+                  Show an image only after an owner has checked it
+                </label>
+              </div>
             )}
           </div>
 

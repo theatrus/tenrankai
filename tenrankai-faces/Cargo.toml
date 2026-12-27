@@ -1,0 +1,18 @@
+[package]
+name = "tenrankai-faces"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Find faces with a model that runs in the server, and cover them"
+
+[dependencies]
+image.workspace = true
+num-traits = "0.2"
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
