@@ -1939,7 +1939,8 @@ permissions = { can_view = true }
             .add_query_param("in", within)
             .await;
         assert_eq!(response.status_code(), StatusCode::OK);
-        response.text()
+        // Windows checks out the templates with other line ends.
+        response.text().replace("\r\n", "\n")
     };
     let links = |html: &str| -> Vec<(String, String)> {
         html.split(r#"<a href="/gallery/_search?q="#)
