@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
-const OPENAI_API_URL: &str = "https://api.openai.com/v1/responses";
-
 /// OpenAI Vision API client for image analysis
 pub struct OpenAIClient {
     config: OpenAIConfig,
@@ -70,7 +68,7 @@ impl OpenAIClient {
 
         let response = self
             .http_client
-            .post(OPENAI_API_URL)
+            .post(&self.config.api_url)
             .header("Authorization", format!("Bearer {}", self.config.api_key))
             .header("Content-Type", "application/json")
             .json(&request)
@@ -202,7 +200,7 @@ impl OpenAIClient {
 
         let response = self
             .http_client
-            .post(OPENAI_API_URL)
+            .post(&self.config.api_url)
             .header("Authorization", format!("Bearer {}", self.config.api_key))
             .header("Content-Type", "application/json")
             .json(&request)
@@ -284,5 +282,35 @@ mod tests {
         };
         let result = OpenAIClient::new(config);
         assert!(result.is_ok());
+    }
+    #[tokio::test]
+    async fn test_requests_go_to_the_configured_address() {
+        let answer = serde_json::json!({
+            "id": "test",
+            "output": [{
+                "type": "message",
+                "role": "assistant",
+                "content": [{
+                    "type": "output_text",
+                    "text": r#"{"keywords": ["car"], "alt_text": ""}"#,
+                }],
+            }],
+        });
+        let app = axum::Router::new().route(
+            "/v1/responses",
+            axum::routing::post(move || async move { axum::Json(answer) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let client = OpenAIClient::new(OpenAIConfig {
+            api_key: "unused".to_string(),
+            api_url: format!("http://{address}/v1/responses"),
+            ..Default::default()
+        })
+        .unwrap();
+        let result = client.analyze_image_data("", "test.jpg").await.unwrap();
+        assert_eq!(result.keywords, ["car"]);
     }
 }

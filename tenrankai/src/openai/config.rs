@@ -5,6 +5,11 @@ pub struct OpenAIConfig {
     /// OpenAI API key (required)
     pub api_key: String,
 
+    /// Address requests go to (default: OpenAI's Responses API). Any server that
+    /// speaks the same API works, such as one on your own network.
+    #[serde(default = "default_api_url")]
+    pub api_url: String,
+
     /// Model for vision analysis (default: "gpt-4.1-mini")
     #[serde(default = "default_model")]
     pub model: String,
@@ -28,6 +33,10 @@ pub struct OpenAIConfig {
     /// Max images per background run (default: 50)
     #[serde(default = "default_batch_size")]
     pub background_batch_size: usize,
+}
+
+fn default_api_url() -> String {
+    "https://api.openai.com/v1/responses".to_string()
 }
 
 fn default_model() -> String {
@@ -54,6 +63,7 @@ impl Default for OpenAIConfig {
     fn default() -> Self {
         Self {
             api_key: String::new(),
+            api_url: default_api_url(),
             model: default_model(),
             rate_limit_ms: default_rate_limit_ms(),
             max_tokens: default_max_tokens(),
@@ -71,6 +81,7 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = OpenAIConfig::default();
+        assert_eq!(config.api_url, "https://api.openai.com/v1/responses");
         assert_eq!(config.model, "gpt-5.2");
         assert_eq!(config.rate_limit_ms, 1000);
         assert_eq!(config.max_tokens, 300);

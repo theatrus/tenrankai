@@ -498,6 +498,9 @@ cargo run -- analyze-images       # Analyze images and store results
 cargo run -- clear-analysis       # Clear stored AI analysis data
 ```
 
+To use another server that speaks the same API, set `api_url` in that section.
+`api_key` is still required, but can be any text if the server doesn't check it.
+
 #### Site Administrators
 
 ```bash
