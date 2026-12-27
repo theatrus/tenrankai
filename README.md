@@ -360,6 +360,7 @@ cargo run -- config add-posts <name> --site <site> --source <dir> --url-prefix <
 - `jpeg_quality`: JPEG compression quality (1-100)
 - `webp_quality`: WebP compression quality (0.0-100.0)
 - `copyright_holder`: Name for watermarking (optional)
+- `search`: Let people search the gallery (default: false)
 - `gallery_template`: Custom template (default: "modules/gallery.html.liquid")
 - `image_detail_template`: Custom template (default: "modules/image_detail.html.liquid")
 
@@ -572,6 +573,12 @@ Preparation defaults to one job with two threads, a five-minute duration cap,
 output directory contains `playback.mp4`, `poster.jpg`, and `manifest.json`.
 The manifest includes private source metadata and is intended for operator
 inspection, not public serving.
+
+### Search
+
+With `search = true` in a gallery's configuration, `/gallery/_search?q=red+boat` shows all images that have every one of these words in a tag, an AI keyword, the caption, the title of a folder they are in, or the file name. A word also finds longer words that start with it, so "boat" finds "boats".
+
+People only find what they may see: tags count for those who may see tags, AI keywords for those with `can_see_ai_analysis`, and hidden images for those with `can_see_hidden`. File names only count with `image_indexing = "filename"`.
 
 ### Multiple Galleries
 
@@ -1331,7 +1338,7 @@ Visit http://localhost:5173/ during development. Before committing, run
 ### Planned Features
 
 - Additional email providers (SendGrid, Mailgun, etc.)
-- Full-text search across galleries and posts
+- Full-text search across posts
 - Tag-based filtering and organization
 
 ### Contributing

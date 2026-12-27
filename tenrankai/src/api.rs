@@ -148,6 +148,8 @@ pub struct GalleryApiResponse {
     pub base_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
 }
 
 /// Maximum number of navigation images to include in each direction
@@ -538,6 +540,7 @@ pub async fn gallery_api_handler_for_named(
         share_url,
         base_url: app_state.base_url().map(String::from),
         tag: None,
+        search: None,
     }))
 }
 

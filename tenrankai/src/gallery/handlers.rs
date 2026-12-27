@@ -337,8 +337,82 @@ pub async fn tag_handler_for_named(
         return ApiResponse::NotFound.into_response();
     }
 
+    let found = FoundImages {
+        title: tag.clone(),
+        images,
+        tag: Some(tag),
+        search: None,
+    };
+    render_found_images(&app_state, gallery, &gallery_name, &auth, found).await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+
+/// Longer searches are cut off here, because each word takes time.
+const MAX_SEARCH_CHARS: usize = 200;
+
+/// The page with all images that a search finds
+#[axum::debug_handler(state = crate::AppState)]
+pub async fn search_handler_for_named(
+    ResolvedState(app_state): ResolvedState,
+    Path(gallery_name): Path<String>,
+    Query(query): Query<SearchQuery>,
+    auth: crate::login::OptionalAuth,
+) -> impl IntoResponse {
+    let gallery = match app_state.galleries().get(&gallery_name) {
+        Some(g) => g,
+        None => return ApiResponse::GalleryNotFound.into_response(),
+    };
+    if !gallery.get_config().search {
+        return ApiResponse::NotFound.into_response();
+    }
+    if gallery.folder_cache.is_empty().await {
+        return ApiResponse::ServiceUnavailable.into_response();
+    }
+
+    let search: String = query.q.trim().chars().take(MAX_SEARCH_CHARS).collect();
+    let images = match gallery.search_images(&search, auth.username()).await {
+        Ok(images) => images,
+        Err(e) => {
+            error!("Failed to search for '{}': {}", search, e);
+            return ApiResponse::InternalServerError.into_response();
+        }
+    };
+    let found = FoundImages {
+        title: if search.is_empty() {
+            "Search".to_string()
+        } else {
+            format!("Search: {search}")
+        },
+        images,
+        tag: None,
+        search: Some(search),
+    };
+    render_found_images(&app_state, gallery, &gallery_name, &auth, found).await
+}
+
+/// Images from all over the gallery, for a page of their own
+struct FoundImages {
+    title: String,
+    images: Vec<super::GalleryItem>,
+    tag: Option<String>,
+    search: Option<String>,
+}
+
+async fn render_found_images(
+    app_state: &crate::AppState,
+    gallery: &super::Gallery,
+    gallery_name: &str,
+    auth: &crate::login::OptionalAuth,
+    found: FoundImages,
+) -> axum::response::Response {
+    let images = found.images;
     // Themes print titles as HTML
-    let title = escape_html(&tag);
+    let title = escape_html(&found.title);
     let breadcrumbs = vec![
         super::BreadcrumbItem {
             name: "Gallery".to_string(),
@@ -362,13 +436,13 @@ pub async fn tag_handler_for_named(
         video_enabled: config.video.is_some(),
         max_video_upload_bytes: 0,
         site_name: app_state.site.name.clone(),
-        gallery_name: gallery_name.clone(),
+        gallery_name: gallery_name.to_string(),
         gallery_path: String::new(),
         is_root: false,
         breadcrumbs: breadcrumbs.clone(),
         directories: Vec::new(),
         images: images.clone(),
-        folder_title: Some(tag.clone()),
+        folder_title: Some(found.title.clone()),
         folder_description: None,
         folder_description_markdown: None,
         permissions: permissions.clone(),
@@ -379,7 +453,8 @@ pub async fn tag_handler_for_named(
         sort_direction: super::types::SortDirection::default().to_string(),
         share_url: None,
         base_url: app_state.base_url().map(String::from),
-        tag: Some(tag.clone()),
+        tag: found.tag,
+        search: found.search.clone(),
     };
 
     let liquid_context = liquid::object!({
@@ -397,7 +472,7 @@ pub async fn tag_handler_for_named(
         "page_title": title,
         "meta_description": "",
         "base_url": app_state.base_url(),
-        "og_title": tag,
+        "og_title": found.title,
         "og_description": "",
         "og_image": liquid::model::Value::Nil,
         "og_image_width": liquid::model::Value::Nil,
@@ -407,6 +482,7 @@ pub async fn tag_handler_for_named(
         "current_user": auth.username().unwrap_or_default().to_string(),
         "permissions": serde_json::to_value(&permissions).unwrap_or_else(|_| serde_json::json!({})),
         "hidden_images_json": "[]",
+        "search": found.search.map(|search| escape_html(&search)),
     });
 
     match app_state

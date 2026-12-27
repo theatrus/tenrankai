@@ -144,7 +144,7 @@ const GalleryPage: React.FC<GalleryPageProps> = ({
   }, [galleryData.gallery_name, galleryData.gallery_path]);
 
   useEffect(() => {
-    if (galleryData.tag !== undefined) return;
+    if (galleryData.tag !== undefined || galleryData.search !== undefined) return;
     if (!images.some(image => image.media_kind === 'video' && image.video?.state !== 'ready')) return;
     const controller = new AbortController();
     const timer = window.setInterval(async () => {
@@ -161,7 +161,7 @@ const GalleryPage: React.FC<GalleryPageProps> = ({
       } catch { /* Try again on the next tick while preparation is pending. */ }
     }, 5000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [images, galleryData.gallery_name, galleryData.gallery_path, galleryData.tag]);
+  }, [images, galleryData.gallery_name, galleryData.gallery_path, galleryData.tag, galleryData.search]);
 
   return (
     <GalleryWithFilter

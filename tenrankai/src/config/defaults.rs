@@ -162,6 +162,7 @@ impl Default for GallerySystemConfig {
             max_columns: Some(2),
             find_duplicates: false,
             hide_faces: None,
+            search: false,
         }
     }
 }
