@@ -216,9 +216,13 @@ impl Gallery {
                                 .serve_image_derivative(&cache_filename, mime_type, request_headers)
                                 .await;
                         }
+                        // Not the original: it needs its own permission
+                        Err(crate::gallery::GalleryError::StorageError(
+                            StorageError::NotFound(_),
+                        )) => return ApiResponse::ImageNotFound.into_response(),
                         Err(e) => {
                             error!("Failed to resize image: {}", e);
-                            // Fall through to serve original
+                            return ApiResponse::InternalServerError.into_response();
                         }
                     }
                 }

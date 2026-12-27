@@ -1674,3 +1674,31 @@ async fn test_hidden_folder_not_shown_in_gallery() {
         "Gallery should not show __hidden folder"
     );
 }
+
+#[tokio::test]
+async fn image_urls_serve_nothing_but_images() {
+    let temp_dir = TempDir::new().unwrap();
+    let config = create_test_config(&temp_dir);
+    let photos = std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+    let files = [
+        "_folder.md",
+        "a.toml",
+        "a.jpg.md",
+        "a.xmp",
+        "a.dng",
+        "a.jpg",
+    ];
+    for file in files {
+        std::fs::write(photos.join(file), "+++\n+++\nSECRET").unwrap();
+    }
+    let server = TestServer::new(create_app(config, None).await);
+    for file in files {
+        for query in ["", "?size=medium", "?size=thumbnail@2x", "?size=tile_0_0"] {
+            let response = server.get(&format!("/gallery/image/{file}{query}")).await;
+            assert_ne!(response.status_code(), StatusCode::OK, "{file}{query}");
+            assert!(!response.text().contains("SECRET"), "{file}{query}");
+        }
+    }
+    let response = server.get("/gallery/image/none.jpg?size=medium").await;
+    assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+}
