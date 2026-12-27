@@ -653,6 +653,13 @@ pub async fn image_handler_for_named(
         }
     };
 
+    // The folder also has sidecars, `_folder.md` and RAW files
+    if !super::grouping::is_image_extension(resolved_path.rsplit('.').next().unwrap_or(""))
+        && !tenrankai_video::is_video_path(&resolved_path)
+    {
+        return ApiResponse::NotFound.into_response();
+    }
+
     // Extract the parent folder path from the resolved image path
     let parent_path = if let Some(last_slash) = resolved_path.rfind('/') {
         resolved_path[..last_slash].to_string()
