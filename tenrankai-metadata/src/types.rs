@@ -370,7 +370,10 @@ impl ImageUserMetadata {
     /// Set AI analysis results. An empty alt text counts as none.
     pub fn set_ai_analysis(&mut self, keywords: Vec<String>, alt_text: String) {
         self.ai_keywords = keywords;
-        self.ai_alt_text = Some(alt_text).filter(|text| !text.trim().is_empty());
+        // Some models only find keywords. The old text is still right then.
+        if !alt_text.trim().is_empty() {
+            self.ai_alt_text = Some(alt_text);
+        }
         self.ai_analyzed_at = Some(Utc::now());
     }
 
@@ -495,5 +498,9 @@ mod ai_analysis_tests {
         metadata.set_ai_analysis(vec!["car".to_string()], String::new());
         assert!(metadata.has_ai_analysis());
         assert_eq!(metadata.ai_alt_text, None);
+
+        metadata.set_ai_analysis(vec![], "A red car".to_string());
+        metadata.set_ai_analysis(vec!["car".to_string()], " ".to_string());
+        assert_eq!(metadata.ai_alt_text.as_deref(), Some("A red car"));
     }
 }

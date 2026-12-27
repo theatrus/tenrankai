@@ -171,7 +171,7 @@ mod tests {
             site: default_site,
             site_manager: Some(site_manager),
             email_provider: None,
-            openai_client: None,
+            image_analyzer: None,
             cache_queue: None,
             astro: None,
         };
@@ -214,7 +214,7 @@ mod tests {
             site: default_site,
             site_manager: Some(site_manager),
             email_provider: None,
-            openai_client: None,
+            image_analyzer: None,
             cache_queue: None,
             astro: None,
         };
@@ -260,7 +260,7 @@ mod tests {
             site: default_site,
             site_manager: Some(site_manager),
             email_provider: None,
-            openai_client: None,
+            image_analyzer: None,
             cache_queue: None,
             astro: None,
         };
@@ -293,7 +293,7 @@ mod tests {
             site: default_site,
             site_manager: None,
             email_provider: None,
-            openai_client: None,
+            image_analyzer: None,
             cache_queue: None,
             astro: None,
         };

@@ -1,0 +1,13 @@
+[package]
+name = "tenrankai-tagger"
+version.workspace = true
+edition.workspace = true
+license = "Apache-2.0 AND MIT"
+repository.workspace = true
+description = "Tag images with the RAM++ model, which runs in the server"
+
+[dependencies]
+image.workspace = true
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+thiserror.workspace = true

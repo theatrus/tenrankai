@@ -6164,6 +6164,7 @@ dependencies = [
  "tenrankai-image",
  "tenrankai-metadata",
  "tenrankai-storage",
+ "tenrankai-tagger",
  "tenrankai-users",
  "tenrankai-video",
  "thiserror 2.0.24",
@@ -6299,6 +6300,16 @@ dependencies = [
  "url",
  "urlencoding",
  "walkdir",
+]
+
+[[package]]
+name = "tenrankai-tagger"
+version = "0.2.1"
+dependencies = [
+ "image",
+ "rten",
+ "rten-tensor",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
