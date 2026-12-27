@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Analyze each image once, also with `image_indexing = "unique_id"` or `"sequence"` and for versions of an image. This goes for the "analyze" buttons too. `analyze-images` and `clear-analysis` work again, and `analyze-images` leaves out videos.
 - Never use the label of an image as its filename. With `image_indexing = "unique_id"` or `"sequence"`, sorting by hand saved an order that matched no files, and the previews on the home page gave away the filenames.
 - Fix sorting by hand: dragging an image did not always move it, and a folder inside another folder showed no images to sort.
+- Show the edges of an image in the zoom circle too. The circle was cut off at the edge of the image, and a strip along each side never came into view.
 
 ## [0.2.1] - 2026-12-08
 

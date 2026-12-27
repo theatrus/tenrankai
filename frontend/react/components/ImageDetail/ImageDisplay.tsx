@@ -19,10 +19,15 @@ interface ImageDisplayProps {
   fitBox?: { width: number; height: number } | null;
 }
 
+// Diameter of the zoom circle
+const LOUPE_SIZE = 300;
+
 interface ZoomState {
   isZooming: boolean;
+  /** Cursor position in the viewport */
   x: number;
   y: number;
+  /** Cursor position on the image, in percent */
   imageX: number;
   imageY: number;
   tileX?: number;
@@ -305,8 +310,8 @@ export function ImageDisplay({ image, canUseZoom = false, canSeeAiAltText = fals
     
     setZoomState({
       isZooming: true,
-      x,
-      y,
+      x: e.clientX,
+      y: e.clientY,
       imageX,
       imageY,
       tileX,
@@ -360,8 +365,8 @@ export function ImageDisplay({ image, canUseZoom = false, canSeeAiAltText = fals
     
     setZoomState(prev => ({
       ...prev,
-      x,
-      y,
+      x: e.clientX,
+      y: e.clientY,
       imageX,
       imageY,
       tileX,
@@ -808,6 +813,19 @@ export function ImageDisplay({ image, canUseZoom = false, canSeeAiAltText = fals
     return match ? match[1] : image.path;
   };
   
+  // Where the magnified image goes in the zoom circle, so that the point under
+  // the cursor is in the middle
+  const loupeWidth =
+    tileConfig?.tiled_width ?? (containerRef.current?.clientWidth || image.dimensions[0]) * 1.8;
+  const loupeHeight =
+    tileConfig?.tiled_height ?? (loupeWidth * image.dimensions[1]) / image.dimensions[0];
+  const loupeImage = {
+    left: LOUPE_SIZE / 2 - (zoomState.imageX / 100) * loupeWidth,
+    top: LOUPE_SIZE / 2 - (zoomState.imageY / 100) * loupeHeight,
+    width: loupeWidth,
+    height: loupeHeight,
+  };
+
   // Render multiple tiles for the zoom overlay
   const renderZoomTiles = () => {
     if (!tileConfig || zoomState.tileX === undefined || zoomState.tileY === undefined) {
@@ -1259,23 +1277,26 @@ export function ImageDisplay({ image, canUseZoom = false, canSeeAiAltText = fals
             />
           </div>
           
-          {/* Zoom overlay (loupe) - desktop only */}
-          {canUseZoom && zoomState.isZooming && !isMobile && (
+          {/* Zoom overlay (loupe) - desktop only. Portaled to <body>: near an
+              edge it reaches past the image, which would cut it off. */}
+          {canUseZoom && zoomState.isZooming && !isMobile && createPortal(
             <div 
               className="zoom-overlay"
               style={{
-                position: 'absolute',
+                position: 'fixed',
                 left: `${zoomState.x}px`,
                 top: `${zoomState.y}px`,
                 transform: 'translate(-50%, -50%)',
-                width: '300px',
-                height: '300px',
+                width: `${LOUPE_SIZE}px`,
+                height: `${LOUPE_SIZE}px`,
                 borderRadius: '50%',
                 overflow: 'hidden',
                 border: '2px solid rgba(255, 255, 255, 0.8)',
                 boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)',
                 pointerEvents: 'none',
-                zIndex: 10
+                // Shown past the edges of the image
+                backgroundColor: 'var(--bg-primary)',
+                zIndex: 9999
               }}
             >
               {tileConfig ? (
@@ -1302,8 +1323,8 @@ export function ImageDisplay({ image, canUseZoom = false, canSeeAiAltText = fals
                       width: 'calc(100% + 20px)',
                       height: 'calc(100% + 20px)',
                       backgroundImage: `url(${image.medium_url})`,
-                      backgroundSize: `${containerRef.current?.clientWidth ? containerRef.current.clientWidth * 1.8 : image.dimensions[0] * 1.8}px auto`,
-                      backgroundPosition: `${zoomState.imageX}% ${zoomState.imageY}%`,
+                      backgroundSize: `${loupeImage.width}px ${loupeImage.height}px`,
+                      backgroundPosition: `${loupeImage.left + 10}px ${loupeImage.top + 10}px`,
                       backgroundRepeat: 'no-repeat',
                       imageRendering: 'auto',
                       filter: loadingTiles.size > 0 ? 'blur(4px)' : 'none',
@@ -1345,28 +1366,12 @@ export function ImageDisplay({ image, canUseZoom = false, canSeeAiAltText = fals
                     {renderZoomTiles()}
                   </div>
 
-                  {/* Astro overlay at tile scale, cursor point centered —
-                      same mapping as the tile grid offset */}
-                  {zoomOverlay &&
-                    (() => {
-                      const tiledX = (zoomState.imageX / 100) * tileConfig.tiled_width;
-                      const tiledY = (zoomState.imageY / 100) * tileConfig.tiled_height;
-                      return (
-                        <div
-                          style={{
-                            position: 'absolute',
-                            left: `${150 - tiledX}px`,
-                            top: `${150 - tiledY}px`,
-                            width: `${tileConfig.tiled_width}px`,
-                            height: `${tileConfig.tiled_height}px`,
-                            pointerEvents: 'none',
-                            zIndex: 12
-                          }}
-                        >
-                          {zoomOverlay}
-                        </div>
-                      );
-                    })()}
+                  {/* Astro overlay, placed like the image */}
+                  {zoomOverlay && (
+                    <div style={{ position: 'absolute', ...loupeImage, pointerEvents: 'none', zIndex: 12 }}>
+                      {zoomOverlay}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div
@@ -1384,42 +1389,23 @@ export function ImageDisplay({ image, canUseZoom = false, canSeeAiAltText = fals
                       width: '100%',
                       height: '100%',
                       backgroundImage: `url(${image.medium_url})`,
-                      backgroundSize: `${containerRef.current?.clientWidth ? containerRef.current.clientWidth * 1.8 : image.dimensions[0] * 1.8}px auto`,
-                      backgroundPosition: `${zoomState.imageX}% ${zoomState.imageY}%`,
+                      backgroundSize: `${loupeImage.width}px ${loupeImage.height}px`,
+                      backgroundPosition: `${loupeImage.left}px ${loupeImage.top}px`,
                       backgroundRepeat: 'no-repeat',
                       imageRendering: 'auto'
                     }}
                   />
 
-                  {/* Astro overlay at the magnified scale — same
-                      background-position mapping as the image */}
-                  {zoomOverlay &&
-                    (() => {
-                      const zoomWidth = containerRef.current?.clientWidth
-                        ? containerRef.current.clientWidth * 1.8
-                        : image.dimensions[0] * 1.8;
-                      const zoomHeight =
-                        (zoomWidth * image.dimensions[1]) / image.dimensions[0];
-                      const left = ((300 - zoomWidth) * zoomState.imageX) / 100;
-                      const top = ((300 - zoomHeight) * zoomState.imageY) / 100;
-                      return (
-                        <div
-                          style={{
-                            position: 'absolute',
-                            left: `${left}px`,
-                            top: `${top}px`,
-                            width: `${zoomWidth}px`,
-                            height: `${zoomHeight}px`,
-                            pointerEvents: 'none'
-                          }}
-                        >
-                          {zoomOverlay}
-                        </div>
-                      );
-                    })()}
+                  {/* Astro overlay, placed like the image */}
+                  {zoomOverlay && (
+                    <div style={{ position: 'absolute', ...loupeImage, pointerEvents: 'none' }}>
+                      {zoomOverlay}
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
+            </div>,
+            document.body,
           )}
         </>
       )}
