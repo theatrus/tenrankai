@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Store tags in lower case, without spaces around them or repeats, also when they are set through the API.
 - Escape the data in gallery and image pages, so that a tag or comment can't run a script in them.
 - Update the Cargo and npm dependencies to their latest versions, including webauthn-rs 0.6, seiza 0.73 and resvg 0.51.
+- Build with Rust 1.101.0.
 
 ## [0.2.1] - 2026-12-08
 

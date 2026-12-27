@@ -1,5 +1,5 @@
 # Build stage
-FROM rust:1.97.1-bookworm AS builder
+FROM rust:1.100.1-bookworm AS builder
 
 # Install build dependencies for image processing libraries (AVIF and HEIF)
 RUN apt-get update && apt-get install -y \
@@ -34,6 +34,9 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
 # Set working directory
 WORKDIR /app
 
+# Install the pinned Rust version; the base image can be older
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install
 
 # Copy workspace manifests and all crate Cargo.toml files first (for caching)
 COPY Cargo.toml Cargo.lock ./

@@ -779,8 +779,8 @@ fn convert_to_dynamic_image(
 
     let shift = 16u32.saturating_sub(u32::from(plane.bits_per_pixel.clamp(1, 16)));
     let pixels: Vec<u16> = rows()
-        .flat_map(|row| row.chunks_exact(2))
-        .map(|b| u16::from_le_bytes([b[0], b[1]]) << shift)
+        .flat_map(|row| row.as_chunks::<2>().0)
+        .map(|b| u16::from_le_bytes(*b) << shift)
         .collect();
     if has_alpha {
         ImageBuffer::<Rgba<u16>, _>::from_raw(width, height, pixels).map(DynamicImage::ImageRgba16)

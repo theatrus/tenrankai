@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Tenrankai! This document provides
 
 ### Prerequisites
 
-- Rust 1.89.0 or later (managed automatically by `rust-toolchain.toml`)
+- Rust 1.101.0 or later (managed automatically by `rust-toolchain.toml`)
 - Git for version control
 
 ### Getting Started

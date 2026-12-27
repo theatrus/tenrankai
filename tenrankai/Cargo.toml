@@ -121,7 +121,6 @@ tempfile.workspace = true
 
 # Logging
 tracing-subscriber.workspace = true
-env_logger.workspace = true
 
 [dev-dependencies]
 axum-test.workspace = true
