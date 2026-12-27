@@ -108,15 +108,7 @@ pub async fn video_handler_for_named(
     if !permissions.can_view {
         return ApiResponse::NotFound.into_response();
     }
-    if !permissions.can_see_hidden
-        && let Some(folder) = gallery.get_cached_folder_data(parent).await
-        && folder.metadata.as_ref().is_some_and(|m| {
-            m.config
-                .hidden_images
-                .iter()
-                .any(|p| Some(p.as_str()) == resolved.rsplit('/').next())
-        })
-    {
+    if gallery.hides_image(&resolved, &permissions).await {
         return ApiResponse::NotFound.into_response();
     }
     gallery

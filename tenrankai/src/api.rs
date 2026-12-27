@@ -584,17 +584,11 @@ pub async fn image_detail_api_handler_for_named(
     }
 
     // Check if this is a hidden image that the user can't see
-    if !user_permissions.permissions.can_see_hidden {
-        let folder_metadata = gallery.read_folder_metadata_full(parent_path).await;
-        if let Some(meta) = folder_metadata {
-            let hidden_images = &meta.config.hidden_images;
-            if !hidden_images.is_empty() {
-                let filename = resolved_path.rsplit('/').next().unwrap_or(&resolved_path);
-                if hidden_images.contains(&filename.to_string()) {
-                    return Err(StatusCode::NOT_FOUND);
-                }
-            }
-        }
+    if gallery
+        .hides_image(&resolved_path, &user_permissions.permissions)
+        .await
+    {
+        return Err(StatusCode::NOT_FOUND);
     }
 
     // Get image info (this function already handles authentication logic internally)
@@ -776,17 +770,8 @@ pub async fn image_detail_api_handler_for_named(
         };
 
     // Check if image is hidden (only relevant for users who can see hidden)
-    let is_hidden = if user_permissions.permissions.can_see_hidden {
-        let folder_metadata = gallery.read_folder_metadata_full(parent_path).await;
-        folder_metadata
-            .map(|meta| {
-                let filename = resolved_path.rsplit('/').next().unwrap_or(&resolved_path);
-                meta.config.hidden_images.contains(&filename.to_string())
-            })
-            .unwrap_or(false)
-    } else {
-        false
-    };
+    let is_hidden = user_permissions.permissions.can_see_hidden
+        && gallery.is_hidden_image(&resolved_path).await;
 
     let share_url = {
         let shortcode_index = app_state.site.shortcode_index();
@@ -939,7 +924,11 @@ pub async fn get_metadata_handler(
     };
 
     // Check if user can view this path
-    if !user_permissions.permissions.can_view {
+    if !user_permissions.permissions.can_view
+        || gallery
+            .hides_image(&resolved_path, &user_permissions.permissions)
+            .await
+    {
         let mut response = ApiResponse::NotFound.into_response();
         response.headers_mut().extend(no_cache_headers());
         return response; // Hide existence
@@ -1036,7 +1025,11 @@ pub async fn update_metadata_handler(
     };
 
     // Check if user can view this path
-    if !user_permissions.permissions.can_view {
+    if !user_permissions.permissions.can_view
+        || gallery
+            .hides_image(&resolved_path, &user_permissions.permissions)
+            .await
+    {
         let mut response = ApiResponse::NotFound.into_response();
         response.headers_mut().extend(no_cache_headers());
         return response; // Hide existence
@@ -1170,7 +1163,11 @@ pub async fn add_comment_handler(
     };
 
     // Check if user can view this path
-    if !user_permissions.permissions.can_view {
+    if !user_permissions.permissions.can_view
+        || gallery
+            .hides_image(&resolved_path, &user_permissions.permissions)
+            .await
+    {
         let mut response = ApiResponse::NotFound.into_response();
         response.headers_mut().extend(no_cache_headers());
         return response; // Hide existence
@@ -1296,7 +1293,11 @@ pub async fn edit_comment_handler(
     };
 
     // Check if user can view this path
-    if !user_permissions.permissions.can_view {
+    if !user_permissions.permissions.can_view
+        || gallery
+            .hides_image(&resolved_path, &user_permissions.permissions)
+            .await
+    {
         let mut response = ApiResponse::NotFound.into_response();
         response.headers_mut().extend(no_cache_headers());
         return response; // Hide existence
@@ -1431,7 +1432,11 @@ pub async fn delete_comment_handler(
     };
 
     // Check if user can view this path
-    if !user_permissions.permissions.can_view {
+    if !user_permissions.permissions.can_view
+        || gallery
+            .hides_image(&resolved_path, &user_permissions.permissions)
+            .await
+    {
         let mut response = ApiResponse::NotFound.into_response();
         response.headers_mut().extend(no_cache_headers());
         return response; // Hide existence
@@ -1597,7 +1602,11 @@ pub async fn analyze_image_handler(
     };
 
     // Check if user can view this path
-    if !user_permissions.permissions.can_view {
+    if !user_permissions.permissions.can_view
+        || gallery
+            .hides_image(&resolved_path, &user_permissions.permissions)
+            .await
+    {
         let mut response = ApiResponse::NotFound.into_response();
         response.headers_mut().extend(no_cache_headers());
         return response; // Hide existence
@@ -2198,7 +2207,11 @@ pub async fn update_image_description_handler(
     };
 
     // Check if user can view this path
-    if !user_permissions.permissions.can_view {
+    if !user_permissions.permissions.can_view
+        || gallery
+            .hides_image(&resolved_path, &user_permissions.permissions)
+            .await
+    {
         let mut response = ApiResponse::NotFound.into_response();
         response.headers_mut().extend(no_cache_headers());
         return response;

@@ -371,12 +371,6 @@ async fn collect_gallery_urls(
         };
         folder_urls.push(UrlEntry::new(folder_loc));
 
-        let hidden_images: &[String] = cached
-            .metadata
-            .as_ref()
-            .map(|m| m.config.hidden_images.as_slice())
-            .unwrap_or(&[]);
-
         // When grouping is active, only primary images appear in the gallery;
         // mirror that here.
         let image_paths: Vec<&str> = if cached.image_groups.is_empty() {
@@ -390,8 +384,11 @@ async fn collect_gallery_urls(
         };
 
         for image_path in image_paths {
-            let filename = image_path.rsplit('/').next().unwrap_or(image_path);
-            if hidden_images.iter().any(|hidden| hidden == filename) {
+            if cached
+                .metadata
+                .as_ref()
+                .is_some_and(|m| m.config.hides(image_path))
+            {
                 continue;
             }
             let url_id = gallery.build_url_identifier(image_path).await;

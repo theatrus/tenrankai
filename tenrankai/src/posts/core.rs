@@ -64,19 +64,23 @@ impl PostsManager {
 
             // Files starting with underscore are metadata, not posts
             if file_name == "_folder.md" {
-                match self.load_folder_permissions(&entry.path).await {
-                    Ok(Some(config)) => {
-                        let dir = entry
-                            .path
-                            .rsplit_once('/')
-                            .map(|(dir, _)| dir.to_string())
-                            .unwrap_or_default();
-                        new_folder_permissions.insert(dir, config);
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        error!("Failed to load folder metadata {}: {}", entry.path, e);
-                    }
+                let config = self
+                    .load_folder_permissions(&entry.path)
+                    .await
+                    .unwrap_or_else(|e| {
+                        error!(
+                            "Closing the posts next to {} to visitors: {}",
+                            entry.path, e
+                        );
+                        Some(PermissionConfig::closed())
+                    });
+                if let Some(config) = config {
+                    let dir = entry
+                        .path
+                        .rsplit_once('/')
+                        .map(|(dir, _)| dir.to_string())
+                        .unwrap_or_default();
+                    new_folder_permissions.insert(dir, config);
                 }
                 continue;
             }
@@ -190,8 +194,13 @@ impl PostsManager {
         let content = self.storage.read_to_string(path).await?;
 
         let parts: Vec<&str> = content.splitn(3, "+++").collect();
-        if parts.len() < 3 || !parts[0].trim().is_empty() {
+        if parts.len() < 2 || !parts[0].trim().is_empty() {
             return Ok(None);
+        }
+        if parts.len() < 3 {
+            return Err(PostsError::InvalidFormat(
+                "The settings have no closing +++".to_string(),
+            ));
         }
 
         #[derive(Deserialize)]
