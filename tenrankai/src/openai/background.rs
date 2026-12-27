@@ -231,6 +231,12 @@ async fn collect_images_needing_analysis(
                 format!("{}/{}", path, item.name)
             };
 
+            // The model takes pictures. A video would be read whole, fail, and
+            // take a place in every batch.
+            if tenrankai_video::is_video_path(&relative_path) {
+                continue;
+            }
+
             // Check if already has AI analysis using canonical path
             // (so all versions share the same metadata)
             let canonical_path = crate::gallery::grouping::canonical_metadata_path(&relative_path);
@@ -327,4 +333,39 @@ async fn build_image_context(gallery: &Gallery, relative_path: &str) -> ImageCon
     context.folder_title = folder_title;
 
     context
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::FilesystemStorage;
+
+    #[tokio::test]
+    async fn videos_take_no_place_in_a_batch() {
+        let source = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        image::RgbImage::new(4, 4)
+            .save(source.path().join("photo.jpg"))
+            .unwrap();
+        for name in ["a.mp4", "b.MOV", "z.webm"] {
+            std::fs::write(source.path().join(name), b"video").unwrap();
+        }
+        let gallery = Gallery::new(
+            crate::GallerySystemConfig {
+                source_directory: source.path().display().to_string(),
+                cache_directory: cache.path().display().to_string(),
+                video: Some(tenrankai_video::VideoSettings::default()),
+                ..Default::default()
+            },
+            Arc::new(FilesystemStorage::new(source.path())),
+            Arc::new(FilesystemStorage::new(cache.path())),
+        );
+
+        gallery.refresh_folder_cache().await.unwrap();
+
+        let images = collect_images_needing_analysis(&gallery, "", 1)
+            .await
+            .unwrap();
+        assert_eq!(images, ["photo.jpg"]);
+    }
 }
