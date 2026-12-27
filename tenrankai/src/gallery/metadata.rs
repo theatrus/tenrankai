@@ -1,7 +1,7 @@
 use super::indexing::ImageIndexer;
 use super::metadata_sources::{merge_metadata_sources, read_xmp_metadata_from_storage};
 use super::path_utils::{FileExtension, SidecarPaths};
-use super::{CameraInfo, Gallery, ImageMetadata, LocationInfo};
+use super::{CameraInfo, Gallery, ImageMetadata, LocationInfo, SourceTimes};
 use crate::storage::header_sizes;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use futures::stream::{self, StreamExt};
@@ -858,7 +858,8 @@ impl Gallery {
 
             // Insert all results into cache
             for (path, metadata_opt) in results {
-                if let Some(metadata) = metadata_opt {
+                if let Some(mut metadata) = metadata_opt {
+                    metadata.source_times = Some(source_times(&path, &file_mtimes));
                     self.insert_metadata_with_tracking(path, metadata).await;
                     refreshed_count += 1;
                 }
@@ -1371,58 +1372,24 @@ impl Gallery {
         let cache = self.image_cache.read_all().await;
         let cached = cache.get(relative_path);
 
-        let cached_mtime = match cached {
-            None => {
-                // No cached metadata, need to extract
-                return true;
-            }
-            Some(cached_metadata) => {
-                if cached_metadata.jpeg_gain_map.is_none()
-                    && FileExtension::from_path(relative_path).is_some_and(|ext| ext.is_jpeg())
-                {
-                    return true;
-                }
-                cached_metadata.modification_date
-            }
+        let Some(cached) = cached else {
+            // No cached metadata, need to extract
+            return true;
         };
-
-        // Get current file modification time from pre-fetched map
-        let current_mtime = file_mtimes.get(relative_path).copied();
-
-        // Check main image file
-        match (current_mtime, cached_mtime) {
-            (Some(current), Some(cached)) if current > cached => {
-                return true;
-            }
-            (Some(_), None) => {
-                // Cached entry has no modification date, refresh to add it
-                return true;
-            }
-            _ => {}
-        }
-
-        // Get sidecar paths
-        let sidecars = SidecarPaths::for_image(relative_path);
-
-        // Check XMP sidecar file using pre-fetched map
-        if let Some(&xmp_mtime) = file_mtimes.get(&sidecars.xmp)
-            && let Some(cached) = cached_mtime
-            && xmp_mtime > cached
+        if cached.jpeg_gain_map.is_none()
+            && FileExtension::from_path(relative_path).is_some_and(|ext| ext.is_jpeg())
         {
             return true;
         }
 
-        // Check markdown sidecar files
-        for md_path in sidecars.markdown_paths() {
-            if let Some(&md_mtime) = file_mtimes.get(md_path)
-                && let Some(cached) = cached_mtime
-                && md_mtime > cached
-            {
-                return true;
-            }
+        let current = source_times(relative_path, file_mtimes);
+        match cached.source_times {
+            // Any difference counts, not only a later time: sync tools keep a
+            // file's own time, so a new version can be older than the rescan.
+            Some(seen) => current != seen,
+            // Not from a rescan, or from before the field existed.
+            None => current.into_iter().max().flatten() > cached.modification_date,
         }
-
-        false
     }
 
     /// Extract image metadata using storage abstraction.
@@ -1514,6 +1481,7 @@ impl Gallery {
             preview_ready: false,
             transformed,
             jpeg_gain_map,
+            source_times: None,
         })
     }
 
@@ -1667,6 +1635,20 @@ impl Gallery {
         // PersistentCache handles dirty tracking automatically
         self.image_cache.insert(path, metadata).await;
     }
+}
+
+fn source_times(
+    relative_path: &str,
+    file_mtimes: &std::collections::HashMap<String, SystemTime>,
+) -> SourceTimes {
+    let sidecars = SidecarPaths::for_image(relative_path);
+    [
+        relative_path,
+        &sidecars.xmp,
+        &sidecars.markdown_full,
+        &sidecars.markdown_replaced,
+    ]
+    .map(|path| file_mtimes.get(path).copied())
 }
 
 #[cfg(test)]
