@@ -1809,7 +1809,13 @@ can_see_tags = true
         .add_query_param("q", nasty)
         .await;
     assert_eq!(response.status_code(), StatusCode::OK);
-    assert!(!response.text().contains("</script><b>"));
+    let html = response.text();
+    assert!(!html.contains("</script><b>"));
+    assert!(html.contains(r#"value="&lt;/script&gt;&lt;b&gt;&quot;x&quot;""#));
+    for url in ["/gallery", "/gallery/tagged", "/gallery/_tag/boats"] {
+        let html = server.get(url).await.text();
+        assert!(html.contains("gallery-search"), "{url}");
+    }
 }
 
 #[tokio::test]
@@ -1835,6 +1841,50 @@ async fn test_search_leaves_out_filenames_that_are_not_shown() {
 }
 
 #[tokio::test]
+async fn test_search_finds_accents_and_stops_at_500_images() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    config.galleries.as_mut().unwrap()[0].search = true;
+    let photos_dir =
+        std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+    // Accents the way macOS stores them, as separate characters
+    create_tagged_images(
+        &photos_dir,
+        &[
+            ("Zu\u{308}rich.jpg", ""),
+            ("Cafe\u{301}/cup.jpg", ""),
+            ("many.jpg", ""),
+            ("many boats/0.jpg", ""),
+        ],
+    );
+    let boats = photos_dir.join("many boats");
+    for i in 1..500 {
+        std::fs::copy(boats.join("0.jpg"), boats.join(format!("{i}.jpg"))).unwrap();
+    }
+    let server = TestServer::new(create_app(config, None).await);
+    let search = async |query: &str| {
+        let request = server.get("/gallery/_search").add_query_param("q", query);
+        request.await.text()
+    };
+
+    for query in ["zürich", "ZU\u{308}R"] {
+        assert!(search(query).await.contains("rich.jpg"), "{query}");
+    }
+    assert!(search("café").await.contains("cup.jpg"));
+
+    for (query, note) in [("boats", false), ("many", true)] {
+        let html = search(query).await;
+        let shown = html.matches(r#""media_kind":"image""#).count();
+        assert_eq!(shown, 500, "{query}");
+        assert_eq!(
+            html.contains("The first 500 of 501 images"),
+            note,
+            "{query}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_search_is_off_by_default() {
     let temp_dir = TempDir::new().unwrap();
     let config = create_admin_config_with_users(&temp_dir);
@@ -1844,4 +1894,6 @@ async fn test_search_is_off_by_default() {
     let server = TestServer::new(create_app(config, None).await);
     let response = server.get("/gallery/_search?q=boat").await;
     assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+    let html = server.get("/gallery").await.text();
+    assert!(html.contains("boat.jpg") && !html.contains("gallery-search"));
 }

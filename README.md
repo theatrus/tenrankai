@@ -576,9 +576,9 @@ inspection, not public serving.
 
 ### Search
 
-With `search = true` in a gallery's configuration, `/gallery/_search?q=red+boat` shows all images that have every one of these words in a tag, an AI keyword, the caption, the title of a folder they are in, or the file name. A word also finds longer words that start with it, so "boat" finds "boats".
+With `search = true` in a gallery's configuration, its pages have a search box. A search like `/gallery/_search?q=red+boat` shows all images that have every one of these words in a tag, an AI keyword, the caption, the title of a folder they are in, or the file name. A word also finds longer words that start with it, so "boat" finds "boats".
 
-People only find what they may see: tags count for those who may see tags, AI keywords for those with `can_see_ai_analysis`, and hidden images for those with `can_see_hidden`. File names only count with `image_indexing = "filename"`.
+People only find what they may see: tags count for those who may see tags, AI keywords for those with `can_see_ai_analysis`, and hidden images for those with `can_see_hidden`. File names only count with `image_indexing = "filename"`. A search shows at most 500 images, and says so when there are more.
 
 ### Multiple Galleries
 
