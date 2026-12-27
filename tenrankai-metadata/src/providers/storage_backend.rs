@@ -1,9 +1,9 @@
-use crate::{ImageUserMetadata, MetadataStorage, MetadataStorageError};
+use crate::{ImageUserMetadata, MetadataStorage, MetadataStorageError, TagMatch};
 use async_trait::async_trait;
 use futures::StreamExt;
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -37,7 +37,7 @@ pub struct StorageMetadataBackend {
     tag_index: tokio::sync::Mutex<TagIndex>,
 }
 
-/// The tags in every .toml sidecar, by sidecar path. A refresh only reads the
+/// The tags and AI keywords in every .toml sidecar, by sidecar path. A refresh only reads the
 /// sidecars that changed since the last one.
 #[derive(Default)]
 struct TagIndex {
@@ -48,6 +48,21 @@ struct TagIndex {
 struct TaggedSidecar {
     version: Option<(SystemTime, u64)>,
     tags: Vec<String>,
+    keywords: Vec<String>,
+}
+
+impl TaggedSidecar {
+    fn new(
+        version: Option<(SystemTime, u64)>,
+        tags: Vec<String>,
+        ai_keywords: Vec<String>,
+    ) -> Self {
+        Self {
+            version,
+            tags: crate::normalize_tags(tags),
+            keywords: crate::normalize_tags(ai_keywords),
+        }
+    }
 }
 
 /// Fields stored in the .md sidecar file (TOML frontmatter + markdown body)
@@ -167,10 +182,9 @@ impl StorageMetadataBackend {
         let read: Vec<_> = futures::stream::iter(changed)
             .map(|(path, version)| async move {
                 let content = self.storage.read_to_string(&path).await.ok()?;
-                let tags = toml_edit::de::from_str::<TomlMetadata>(&content)
-                    .map(|data| crate::normalize_tags(data.tags))
-                    .unwrap_or_default();
-                Some((path, TaggedSidecar { version, tags }))
+                let data = toml_edit::de::from_str::<TomlMetadata>(&content).unwrap_or_default();
+                let sidecar = TaggedSidecar::new(version, data.tags, data.ai_keywords);
+                Some((path, sidecar))
             })
             .buffer_unordered(TAG_INDEX_CONCURRENT_READS)
             .collect()
@@ -549,10 +563,7 @@ impl MetadataStorage for StorageMetadataBackend {
         self.write_toml_file(relative_path, &toml_data).await?;
         self.tag_index.lock().await.sidecars.insert(
             Self::get_toml_path(relative_path),
-            TaggedSidecar {
-                version: None,
-                tags: crate::normalize_tags(metadata.tags.clone()),
-            },
+            TaggedSidecar::new(None, metadata.tags.clone(), metadata.ai_keywords.clone()),
         );
 
         // Update cache (write-through)
@@ -598,21 +609,23 @@ impl MetadataStorage for StorageMetadataBackend {
         Ok(())
     }
 
-    async fn filter_by_tag(
+    async fn find_tag(
         &self,
         tag: &str,
         relative_paths: Vec<String>,
-    ) -> Result<HashSet<String>, MetadataStorageError> {
+    ) -> Result<HashMap<String, TagMatch>, MetadataStorageError> {
         let tag = crate::normalize_tag(tag);
         let mut index = self.tag_index.lock().await;
         self.refresh_tag_index(&mut index).await?;
         Ok(relative_paths
             .into_iter()
-            .filter(|path| {
-                index
-                    .sidecars
-                    .get(&Self::get_toml_path(path))
-                    .is_some_and(|sidecar| sidecar.tags.contains(&tag))
+            .filter_map(|path| {
+                let sidecar = index.sidecars.get(&Self::get_toml_path(&path))?;
+                let tag_match = TagMatch {
+                    tag: sidecar.tags.contains(&tag),
+                    keyword: sidecar.keywords.contains(&tag),
+                };
+                tag_match.any().then_some((path, tag_match))
             })
             .collect())
     }
@@ -704,10 +717,10 @@ mod tests {
         let paths = || vec!["a.jpg".to_string(), "sub/b.jpg".to_string()];
         let find = async |tag| {
             let mut found: Vec<_> = backend
-                .filter_by_tag(tag, paths())
+                .find_tag(tag, paths())
                 .await
                 .unwrap()
-                .into_iter()
+                .into_keys()
                 .collect();
             found.sort();
             found
@@ -723,6 +736,31 @@ mod tests {
 
         backend.delete("sub/b.jpg").await.unwrap();
         assert!(find("sea").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn tag_index_keeps_tags_and_ai_keywords_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = StorageMetadataBackend::with_options(create_test_storage(dir.path()), 10, 0);
+        let mut saved = ImageUserMetadata::new();
+        saved.tags = vec!["sea".into()];
+        saved.ai_keywords = vec!["Boat".into()];
+        backend.save("saved.jpg", &saved).await.unwrap();
+        std::fs::write(
+            dir.path().join("read.toml"),
+            "tags = [\"boat\"]\nai_keywords = [\"Sea\", \"BOAT\"]",
+        )
+        .unwrap();
+        let paths = vec!["saved.jpg".to_string(), "read.jpg".to_string()];
+        let only = |tag, keyword| TagMatch { tag, keyword };
+
+        let sea = backend.find_tag("sea", paths.clone()).await.unwrap();
+        assert_eq!(sea["saved.jpg"], only(true, false));
+        assert_eq!(sea["read.jpg"], only(false, true));
+        let boat = backend.find_tag("boat", paths.clone()).await.unwrap();
+        assert_eq!(boat["saved.jpg"], only(false, true));
+        assert_eq!(boat["read.jpg"], only(true, true));
+        assert!(backend.find_tag("sand", paths).await.unwrap().is_empty());
     }
 
     #[tokio::test]

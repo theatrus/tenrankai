@@ -522,7 +522,7 @@ export function ImageDetailPage({
         </div>
       )}
 
-      <AIMetadata image={currentData.image} permissions={currentData.permissions} />
+      <AIMetadata image={currentData.image} permissions={currentData.permissions} galleryUrl={galleryUrl} />
 
       <ImageControls image={currentData.image} permissions={currentData.permissions} onEditClick={() => setIsEditModalOpen(true)} shareUrl={currentData.share_url} baseUrl={currentData.base_url} />
 

@@ -1,4 +1,5 @@
 use super::{Gallery, GalleryError, GalleryItem, ImageInfo};
+use crate::metadata_storage::TagMatch;
 use pulldown_cmark::{Parser, html};
 use std::path::Path as StdPath;
 use std::time::SystemTime;
@@ -332,8 +333,8 @@ impl Gallery {
         }
     }
 
-    /// The images with a tag, from every folder that is listed and where
-    /// `user` may see tags.
+    /// The images with a tag or an AI keyword, from every folder that is
+    /// listed. Each counts only in folders where `user` may see it.
     pub(crate) async fn images_with_tag(
         &self,
         tag: &str,
@@ -382,7 +383,11 @@ impl Gallery {
                 .resolve_folder_permissions(&folder, user)
                 .await
                 .unwrap_or_default();
-            if !permissions.can_view || !permissions.shows_tags(user.is_some()) {
+            let visible = TagMatch {
+                tag: permissions.shows_tags(user.is_some()),
+                keyword: permissions.can_see_ai_analysis,
+            };
+            if !permissions.can_view || !visible.any() {
                 continue;
             }
             for image in images {
@@ -395,32 +400,36 @@ impl Gallery {
                     continue;
                 }
                 let show_date = !is_video || permissions.can_see_exact_dates;
-                candidates.push((folder.clone(), image, show_date));
+                candidates.push((folder.clone(), image, show_date, visible));
             }
         }
 
         if self.is_pregeneration_enabled() {
             let cache = self.image_cache.read_all().await;
-            candidates.retain(|(_, image, _)| {
+            candidates.retain(|(_, image, ..)| {
                 tenrankai_video::is_video_path(image)
                     || cache.get(image).is_some_and(|m| m.preview_ready)
             });
         }
 
-        let tagged = self
+        let found = self
             .user_metadata_storage
-            .filter_by_tag(
+            .find_tag(
                 tag,
                 candidates
                     .iter()
-                    .map(|(_, image, _)| super::grouping::canonical_metadata_path(image))
+                    .map(|(_, image, ..)| super::grouping::canonical_metadata_path(image))
                     .collect(),
             )
             .await?;
 
         let mut items = Vec::new();
-        for (folder, image, show_date) in candidates {
-            if !tagged.contains(&super::grouping::canonical_metadata_path(&image)) {
+        for (folder, image, show_date, visible) in candidates {
+            let has = found
+                .get(&super::grouping::canonical_metadata_path(&image))
+                .copied()
+                .unwrap_or_default();
+            if !(has.tag && visible.tag || has.keyword && visible.keyword) {
                 continue;
             }
             let mut item = self.build_image_item(&image, &folder, None).await;

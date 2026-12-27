@@ -1,11 +1,12 @@
 interface TagLinkProps {
   tag: string;
   galleryUrl: string;
+  className?: string;
 }
 
-export function TagLink({ tag, galleryUrl }: TagLinkProps) {
+export function TagLink({ tag, galleryUrl, className = 'tag' }: TagLinkProps) {
   return (
-    <a className="tag" href={`${galleryUrl}/_tag/${encodeURIComponent(tag)}`} title={`All images tagged ${tag}`}>
+    <a className={className} href={`${galleryUrl}/_tag/${encodeURIComponent(tag)}`} title={`All images tagged ${tag}`}>
       {tag}
     </a>
   );

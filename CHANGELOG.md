@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Call a site by its `site_title` in login, invitation and sharing emails. They used the name of its configuration directory, such as "default".
 - Leave images in folders that a user may not view out of the image count of the folders above them.
 - Link each tag to a page with all images in the gallery that have it. It leaves out images and folders that a user may not view.
+- Show images with an AI keyword on tag pages too, to people with `can_see_ai_analysis` in the folder, and link the keywords on an image page.
 - Add the `can_see_tags` permission, which shows tags and their pages to visitors. Nobody has it by default except owners.
 - Store tags in lower case, without spaces around them or repeats, also when they are set through the API.
 - Escape the data in gallery and image pages, so that a tag or comment can't run a script in them.
