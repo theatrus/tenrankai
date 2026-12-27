@@ -501,21 +501,11 @@ pub async fn image_detail_handler_for_named(
     }
 
     // Check if image is hidden and user doesn't have can_see_hidden permission
-    if !user_permissions.permissions.can_see_hidden
-        && let Some(cached) = gallery.get_cached_folder_data(parent_path).await
+    if gallery
+        .hides_image(&resolved_path, &user_permissions.permissions)
+        .await
     {
-        let hidden_images: &[String] = cached
-            .metadata
-            .as_ref()
-            .map(|m| m.config.hidden_images.as_slice())
-            .unwrap_or(&[]);
-
-        if !hidden_images.is_empty() {
-            let filename = resolved_path.rsplit('/').next().unwrap_or(&resolved_path);
-            if hidden_images.contains(&filename.to_string()) {
-                return ApiResponse::NotFound.into_response(); // Hide existence
-            }
-        }
+        return ApiResponse::NotFound.into_response(); // Hide existence
     }
 
     let mut image_info = match gallery
@@ -686,21 +676,11 @@ pub async fn image_handler_for_named(
     }
 
     // Check if image is hidden and user doesn't have can_see_hidden permission
-    if !user_permissions.permissions.can_see_hidden
-        && let Some(cached) = gallery.get_cached_folder_data(&parent_path).await
+    if gallery
+        .hides_image(&resolved_path, &user_permissions.permissions)
+        .await
     {
-        let hidden_images: &[String] = cached
-            .metadata
-            .as_ref()
-            .map(|m| m.config.hidden_images.as_slice())
-            .unwrap_or(&[]);
-
-        if !hidden_images.is_empty() {
-            let filename = resolved_path.rsplit('/').next().unwrap_or(&resolved_path);
-            if hidden_images.contains(&filename.to_string()) {
-                return ApiResponse::NotFound.into_response(); // Hide existence
-            }
-        }
+        return ApiResponse::NotFound.into_response(); // Hide existence
     }
 
     // Validate size parameter and check permissions
@@ -979,18 +959,11 @@ pub async fn download_folder_handler(
 
             let metadata_cache = gallery.image_cache.read_all().await;
 
-            let hidden_images: Vec<String> = cached
-                .metadata
-                .as_ref()
-                .map(|m| m.config.hidden_images.clone())
-                .unwrap_or_default();
-
-            let is_hidden = |image_path: &str| -> bool {
-                if hidden_images.is_empty() {
-                    return false;
-                }
-                let filename = image_path.rsplit('/').next().unwrap_or(image_path);
-                hidden_images.contains(&filename.to_string())
+            let is_hidden = |image_path: &str| {
+                cached
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|m| m.config.hides(image_path))
             };
 
             // Helper to get display name from sorted listing, falling back to indexer
@@ -1273,37 +1246,11 @@ pub async fn raw_download_handler(
     }
 
     // Check if the associated image is hidden
-    // RAW files share the base name with their associated image
-    if !user_permissions.permissions.can_see_hidden
-        && let Some(cached) = gallery.get_cached_folder_data(&parent_path).await
+    if gallery
+        .hides_image(&path, &user_permissions.permissions)
+        .await
     {
-        let hidden_images: &[String] = cached
-            .metadata
-            .as_ref()
-            .map(|m| m.config.hidden_images.as_slice())
-            .unwrap_or(&[]);
-
-        if !hidden_images.is_empty() {
-            // Get the base name of the RAW file (without extension)
-            let raw_filename = path.rsplit('/').next().unwrap_or(&path);
-            let raw_base = if let Some(dot_pos) = raw_filename.rfind('.') {
-                &raw_filename[..dot_pos]
-            } else {
-                raw_filename
-            };
-
-            // Check if any hidden image has the same base name
-            for hidden in hidden_images {
-                let hidden_base = if let Some(dot_pos) = hidden.rfind('.') {
-                    &hidden[..dot_pos]
-                } else {
-                    hidden.as_str()
-                };
-                if raw_base == hidden_base {
-                    return ApiResponse::NotFound.into_response(); // Hide existence
-                }
-            }
-        }
+        return ApiResponse::NotFound.into_response(); // Hide existence
     }
 
     // Verify the file exists before serving

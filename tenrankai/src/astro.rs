@@ -385,6 +385,14 @@ pub async fn astro_handler(
     )
     .await
     {
+        Ok(perms)
+            if !perms.permissions.can_view
+                || gallery
+                    .hides_image(&resolved_path, &perms.permissions)
+                    .await =>
+        {
+            return ApiResponse::NotFound.into_response();
+        }
         Ok(perms) if perms.permissions.can_see_technical_details => {}
         Ok(_) => return ApiResponse::Forbidden.into_response(),
         Err(_) => return ApiResponse::InternalServerError.into_response(),

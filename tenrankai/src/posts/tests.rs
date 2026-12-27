@@ -238,6 +238,31 @@ Plain content."#;
     }
 
     #[tokio::test]
+    async fn test_folder_with_broken_settings_is_closed_to_visitors() {
+        let post = "+++\ntitle = \"Post\"\nsummary = \"\"\ndate = \"2024-05-01\"\n+++\n\nText";
+        for (folder_md, posts) in [
+            ("+++\n[permissions]\n+++\n", 1),
+            ("Only a description", 1),
+            ("+++\n[permissions]\npublic_role = none\n+++\n", 0),
+            ("+++\n[permissions]\npublic_roles = \"none\"\n+++\n", 0),
+            ("+++\n[permissions]\npublic_role = \"none\"\n", 0),
+        ] {
+            let temp_dir = TempDir::new().unwrap();
+            let folder = temp_dir.path().join("folder");
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join("post.md"), post).unwrap();
+            fs::write(folder.join("_folder.md"), folder_md).unwrap();
+            let storage: DynStorage = Arc::new(FilesystemStorage::new(temp_dir.path()));
+            let manager = PostsManager::new(test_config(temp_dir.path()), storage);
+            manager.refresh_posts().await.unwrap();
+            for user in [None, Some("bob")] {
+                let found = manager.get_posts_page(0, None, user).await.len();
+                assert_eq!(found, posts, "{folder_md:?} for {user:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn test_folder_permissions_filtering() {
         let temp_dir = TempDir::new().unwrap();
         let posts_dir = temp_dir.path();

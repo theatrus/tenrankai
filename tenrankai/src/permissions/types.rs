@@ -257,6 +257,16 @@ pub struct PermissionConfig {
 }
 
 impl PermissionConfig {
+    /// For a folder whose settings can't be read: only people with a role in
+    /// the gallery or the posts may see it, because it may be private.
+    pub(crate) fn closed() -> Self {
+        Self {
+            public_role: Some("none".to_string()),
+            default_authenticated_role: Some("none".to_string()),
+            ..Default::default()
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

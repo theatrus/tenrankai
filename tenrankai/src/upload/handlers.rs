@@ -10,7 +10,7 @@ use super::UploadError;
 use crate::cache::queue::CacheGenerationRequest;
 use crate::login::AuthUser;
 use crate::login::extractors::OptionalAuth;
-use crate::permissions::{PermissionResolver, RolePermissions};
+use crate::permissions::RolePermissions;
 use crate::site::ResolvedState;
 use crate::storage::create_chunked_storage_from_url;
 
@@ -113,13 +113,10 @@ async fn resolve_permissions(
         .get(gallery_name)
         .ok_or_else(|| UploadError::GalleryNotFound(gallery_name.to_string()))?;
 
-    if path.is_empty() {
-        PermissionResolver::new(&gallery.config.permissions, None)
-            .resolve_user_permissions(username)
-    } else {
-        gallery.resolve_folder_permissions(path, username).await
-    }
-    .map_err(|e| UploadError::StorageError(e.to_string()))
+    gallery
+        .resolve_folder_permissions(path, username)
+        .await
+        .map_err(|e| UploadError::StorageError(e.to_string()))
 }
 
 pub async fn options_handler() -> impl IntoResponse {

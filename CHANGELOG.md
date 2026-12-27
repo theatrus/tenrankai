@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Escape the data in gallery and image pages, so that a tag or comment can't run a script in them.
 - Keep all settings of a folder when the admin area changes one of them.
 - Close a folder to visitors when its `_folder.md` has an error, and log the error. The server ignored such a file.
+- Close posts to visitors when the `_folder.md` next to them has an error, and log the error. The server ignored such a file.
+- Apply the `[permissions]` in the `_folder.md` of a gallery's top folder to that folder too. They only counted for the folders below it.
+- Hide all versions and the RAW file of a hidden image, also from metadata, comments, previews and downloads. A new version of a hidden image was shown.
+- Hide the copy of a hidden image too.
 - Read roles without a `name`: the key of their table is their name.
 - Serve only images and videos at image addresses, and give an error when an image can't be resized.
 - Read an image again on a rescan only when it or a sidecar has changed. An image with a sidecar newer than itself was read in full on every rescan.
@@ -32,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Analyze each image once, also with `image_indexing = "unique_id"` or `"sequence"` and for versions of an image. This goes for the "analyze" buttons too. `analyze-images` and `clear-analysis` work again, and `analyze-images` leaves out videos.
 - Never use the label of an image as its filename. With `image_indexing = "unique_id"` or `"sequence"`, sorting by hand saved an order that matched no files, and the previews on the home page gave away the filenames.
 - Fix sorting by hand: dragging an image did not always move it, and a folder inside another folder showed no images to sort.
+- Show the edges of an image in the zoom circle too. The circle was cut off at the edge of the image, and a strip along each side never came into view.
 
 ## [0.2.1] - 2026-12-08
 

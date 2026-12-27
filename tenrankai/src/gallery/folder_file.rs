@@ -99,16 +99,10 @@ impl FolderFile {
     }
 }
 
-/// For a folder whose settings can't be read: only people with a role in the
-/// gallery may see it, because it may be private.
 fn closed() -> FolderMetadata {
     FolderMetadata {
         config: FolderConfig {
-            permissions: PermissionConfig {
-                public_role: Some("none".to_string()),
-                default_authenticated_role: Some("none".to_string()),
-                ..Default::default()
-            },
+            permissions: PermissionConfig::closed(),
             ..Default::default()
         },
         description_markdown: String::new(),

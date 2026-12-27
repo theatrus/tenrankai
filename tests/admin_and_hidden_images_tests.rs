@@ -1539,3 +1539,159 @@ async fn test_folder_with_broken_settings_is_closed_to_visitors() {
         assert_eq!(saved != settings, admin_can_change);
     }
 }
+
+#[tokio::test]
+async fn test_top_folder_follows_its_own_permissions() {
+    let temp_dir = TempDir::new().unwrap();
+    let config = create_admin_config_with_users(&temp_dir);
+    let photos = temp_dir.path().join("photos");
+    std::fs::create_dir_all(photos.join("open")).unwrap();
+    create_test_images(&photos, 1);
+    create_test_images(&photos.join("open"), 1);
+    std::fs::write(
+        photos.join("_folder.md"),
+        "+++\n[permissions]\npublic_role = \"none\"\n+++\n",
+    )
+    .unwrap();
+    std::fs::write(
+        photos.join("open/_folder.md"),
+        "+++\n[permissions]\npublic_role = \"viewer\"\n+++\n",
+    )
+    .unwrap();
+    let server = TestServer::new(create_app(config, None).await);
+
+    for url in [
+        "/gallery",
+        "/gallery/image/test_000.jpg?size=thumbnail",
+        "/gallery/detail/test_000.jpg",
+        "/api/gallery/main/data",
+        "/api/gallery/main/image/test_000.jpg",
+    ] {
+        let status = server.get(url).await.status_code();
+        assert!(!status.is_success(), "{url}: {status}");
+    }
+    server
+        .get("/gallery/image/open/test_000.jpg?size=thumbnail")
+        .await
+        .assert_status_ok();
+    server
+        .get("/api/gallery/main/data")
+        .add_header(header::COOKIE, admin_cookie())
+        .await
+        .assert_status_ok();
+}
+
+fn admin_cookie() -> HeaderValue {
+    HeaderValue::from_str(&create_auth_cookie("testadmin", TEST_COOKIE_SECRET)).unwrap()
+}
+
+#[tokio::test]
+async fn test_all_files_of_a_hidden_image_are_hidden() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    set_viewer_permissions(&mut config, |p| {
+        p.can_read_metadata = true;
+        p.can_see_versions = true;
+        p.can_download_raw = true;
+        p.can_download_gallery = true;
+        p.can_add_comments = true;
+    });
+    let site_dir = temp_dir.path().join("config.d/sites/test");
+    std::fs::create_dir_all(&site_dir).unwrap();
+    std::fs::write(site_dir.join("site.toml"), "").unwrap();
+    config.config_storage = Some(temp_dir.path().join("config.d").display().to_string());
+
+    let photos = temp_dir.path().join("photos");
+    for folder in ["trip/__versions", "other"] {
+        std::fs::create_dir_all(photos.join(folder)).unwrap();
+    }
+    let trip = photos.join("trip");
+    create_test_images(&trip, 2);
+    for copy in ["test_000_v2.jpg", "__versions/test_000_v3.jpg"] {
+        std::fs::copy(trip.join("test_000.jpg"), trip.join(copy)).unwrap();
+    }
+    for raw in ["test_000.cr2", "test_001.cr2"] {
+        std::fs::write(trip.join(raw), b"raw").unwrap();
+    }
+    std::fs::write(
+        trip.join("_folder.md"),
+        "+++\nhidden_images = [\"test_000.jpg\"]\n+++\n",
+    )
+    .unwrap();
+    let server = TestServer::new(create_app(config, None).await);
+
+    let image_urls = |image: &str| {
+        [
+            format!("/gallery/image/trip/{image}?size=thumbnail"),
+            format!("/gallery/detail/trip/{image}"),
+            format!("/api/gallery/main/image/trip/{image}"),
+            format!("/api/gallery/main/metadata/trip/{image}"),
+        ]
+    };
+    let raw_url = |image: &str| format!("/gallery/_raw/trip/{image}");
+    for image in [
+        "test_000.jpg",
+        "test_000_v2.jpg",
+        "__versions/test_000_v3.jpg",
+    ] {
+        for url in image_urls(image) {
+            let status = server.get(&url).await.status_code();
+            assert_eq!(status, StatusCode::NOT_FOUND, "{url}");
+            let shown = server
+                .get(&url)
+                .add_header(header::COOKIE, admin_cookie())
+                .await;
+            assert_eq!(shown.status_code(), StatusCode::OK, "{url} for an admin");
+        }
+    }
+    server
+        .get(&raw_url("test_000.cr2"))
+        .await
+        .assert_status_not_found();
+    for url in image_urls("test_001.jpg") {
+        server.get(&url).await.assert_status_ok();
+    }
+    server
+        .get(&raw_url("test_001.cr2"))
+        .await
+        .assert_status_ok();
+
+    for url in [
+        "/api/gallery/main/data",
+        "/api/gallery/main/data/trip",
+        "/api/gallery/main/preview",
+        "/gallery",
+        "/gallery/trip",
+        "/sitemap.xml",
+    ] {
+        let response = server.get(url).await;
+        response.assert_status_ok();
+        let text = response.text();
+        assert!(!text.contains("test_000"), "{url}: {text}");
+    }
+    let zip = server
+        .get("/gallery/_download/trip?include_versions=true")
+        .await;
+    zip.assert_status_ok();
+    let zip = String::from_utf8_lossy(zip.as_bytes()).to_string();
+    assert!(zip.contains("test_001") && !zip.contains("test_000"));
+
+    // A copy stays hidden, and the images that were there stay as they were
+    let response = server
+        .post("/_admin/api/galleries/main/folders/trip/images/copy")
+        .add_header(header::COOKIE, admin_cookie())
+        .json(&serde_json::json!({
+            "paths": ["trip/test_000_v2.jpg", "trip/test_001.jpg"],
+            "target_folder": "other"
+        }))
+        .await;
+    response.assert_status_ok();
+    assert_eq!(response.json::<serde_json::Value>()["copied_count"], 2);
+    for (image, expected) in [
+        ("test_000_v2.jpg", StatusCode::NOT_FOUND),
+        ("test_001.jpg", StatusCode::OK),
+    ] {
+        let url = format!("/gallery/image/other/{image}?size=thumbnail");
+        assert_eq!(server.get(&url).await.status_code(), expected, "{url}");
+    }
+}
