@@ -408,6 +408,21 @@ pub(crate) struct FolderConfig {
     pub custom_order: Vec<String>,
 }
 
+impl FolderConfig {
+    /// Whether the image is in `hidden_images`. All versions of an image and
+    /// its RAW file are hidden together.
+    pub(crate) fn hides(&self, image: &str) -> bool {
+        use super::grouping::extract_base_name;
+        let name = image.rsplit('/').next().unwrap_or(image);
+        self.hidden_images.iter().any(|hidden| {
+            hidden == name
+                || (!tenrankai_video::is_video_path(name)
+                    && !tenrankai_video::is_video_path(hidden)
+                    && extract_base_name(hidden) == extract_base_name(name))
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct FolderMetadata {
     pub config: FolderConfig,

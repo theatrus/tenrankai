@@ -3607,7 +3607,10 @@ pub async fn move_gallery_images(
         }
 
         // Handle hidden status - preserve it in the target folder
-        if source_hidden_images.contains(filename) {
+        if source_metadata
+            .as_ref()
+            .is_some_and(|m| m.config.hides(filename))
+        {
             source_hidden_images.retain(|f| f != filename);
             if !target_hidden_images.contains(filename) {
                 target_hidden_images.push(filename.clone());
@@ -3765,6 +3768,30 @@ pub async fn copy_gallery_images(
     let mut copied_count = 0;
     let mut errors = Vec::new();
     let storage = gallery_obj.source_storage();
+
+    // A copy of a hidden image is hidden too, before it is there
+    if let Some(source) = gallery_obj.read_folder_metadata_full(&source_folder).await {
+        let mut file = gallery_obj.read_folder_file(&target_folder).await?;
+        let mut hidden_images = file.config().map_err(AdminError::BadRequest)?.hidden_images;
+        let hidden_before = hidden_images.len();
+        for (_, filename) in &filenames {
+            let dest_path = if target_folder.is_empty() {
+                filename.clone()
+            } else {
+                format!("{}/{}", target_folder, filename)
+            };
+            if source.config.hides(filename)
+                && !hidden_images.contains(filename)
+                && !storage.exists(&dest_path).await.unwrap_or(false)
+            {
+                hidden_images.push(filename.clone());
+            }
+        }
+        if hidden_images.len() > hidden_before {
+            file.set_list("hidden_images", &hidden_images);
+            gallery_obj.write_folder_file(&target_folder, &file).await?;
+        }
+    }
 
     for (_url_path, filename) in &filenames {
         // Build source and destination paths

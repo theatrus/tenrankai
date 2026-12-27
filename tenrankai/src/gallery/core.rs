@@ -94,25 +94,20 @@ impl Gallery {
                 )
                 .await;
 
-            if let Some(ref sc) = subdir_cached {
-                self.resolve_preview_folders(&sc.preview_items, user, &mut viewable_folders)
-                    .await;
-            }
-            let preview_images: Vec<String> = subdir_cached
-                .as_ref()
-                .map(|sc| {
-                    sc.preview_items
-                        .iter()
-                        .filter(|p| {
-                            ready_images
-                                .as_ref()
-                                .is_none_or(|ready| ready.contains(&p.path))
-                        })
-                        .filter(|p| viewable_folders.get(parent_folder(&p.path)) == Some(&true))
-                        .map(|p| p.thumbnail_url.clone())
-                        .collect()
-                })
+            let preview_items = subdir_cached
+                .map(|cached| cached.preview_items)
                 .unwrap_or_default();
+            let preview_images: Vec<String> = self
+                .viewable_preview_items(preview_items, user, &mut viewable_folders)
+                .await
+                .into_iter()
+                .filter(|item| {
+                    ready_images
+                        .as_ref()
+                        .is_none_or(|ready| ready.contains(&item.path))
+                })
+                .map(|item| item.thumbnail_url)
+                .collect();
 
             items.push(GalleryItem {
                 media_kind: "directory",
@@ -159,39 +154,17 @@ impl Gallery {
             image_paths
         };
 
-        // Get hidden images list and check user permissions
-        let hidden_images: &[String] = cached
-            .metadata
-            .as_ref()
-            .map(|m| m.config.hidden_images.as_slice())
-            .unwrap_or(&[]);
-
-        let can_see_hidden = if !hidden_images.is_empty() {
-            // Only resolve permissions if there are hidden images
-            let folder_metadata = cached.metadata.as_ref();
-            let resolver = crate::permissions::PermissionResolver::new(
-                &self.config.permissions,
-                folder_metadata.map(|m| &m.config.permissions),
-            );
-            let permissions = resolver.resolve_user_permissions(user).unwrap_or_default();
-            permissions.can_see_hidden
-        } else {
-            false // No hidden images, permission doesn't matter
-        };
-
-        // Filter out hidden images if user doesn't have permission
-        let image_paths: Vec<&str> = if !hidden_images.is_empty() && !can_see_hidden {
-            image_paths
-                .into_iter()
-                .filter(|path| {
-                    // Extract just the filename from the path
-                    let filename = path.rsplit('/').next().unwrap_or(path);
-                    !hidden_images.contains(&filename.to_string())
-                })
-                .collect()
-        } else {
-            image_paths
-        };
+        let folder_config = cached.metadata.as_ref().map(|m| &m.config);
+        let can_see_hidden = crate::permissions::PermissionResolver::new(
+            &self.config.permissions,
+            folder_config.map(|config| &config.permissions),
+        )
+        .resolve_user_permissions(user)
+        .unwrap_or_default()
+        .can_see_hidden;
+        let image_paths = image_paths.into_iter().filter(|path| {
+            can_see_hidden || !folder_config.is_some_and(|config| config.hides(path))
+        });
 
         for image_path in image_paths {
             // Load user metadata based on permissions
@@ -365,17 +338,13 @@ impl Gallery {
                         .map(|group| group.primary_path.clone())
                         .collect()
                 };
-                let hidden_images = cached
-                    .metadata
-                    .as_ref()
-                    .map(|m| m.config.hidden_images.clone())
-                    .unwrap_or_default();
-                folders.push((folder, images, hidden_images));
+                let config = cached.metadata.as_ref().map(|m| m.config.clone());
+                folders.push((folder, images, config));
             }
         }
 
         let mut candidates = Vec::new();
-        for (folder, images, hidden_images) in folders {
+        for (folder, images, config) in folders {
             if images.is_empty() {
                 continue;
             }
@@ -391,8 +360,7 @@ impl Gallery {
                 continue;
             }
             for image in images {
-                let filename = image.rsplit('/').next().unwrap_or(&image);
-                if !permissions.can_see_hidden && hidden_images.iter().any(|h| h == filename) {
+                if !permissions.can_see_hidden && config.as_ref().is_some_and(|c| c.hides(&image)) {
                     continue;
                 }
                 let is_video = tenrankai_video::is_video_path(&image);
@@ -1083,24 +1051,53 @@ impl Gallery {
         resolve(config)
     }
 
+    /// Whether `permissions` keep this image from someone because it is hidden.
+    pub(crate) async fn hides_image(
+        &self,
+        image_path: &str,
+        permissions: &crate::permissions::RolePermissions,
+    ) -> bool {
+        !permissions.can_see_hidden && self.is_hidden_image(image_path).await
+    }
+
+    pub(crate) async fn is_hidden_image(&self, image_path: &str) -> bool {
+        let folder = super::grouping::listed_folder(parent_folder(image_path));
+        self.folder_cache
+            .read_all()
+            .await
+            .get(&folder)
+            .and_then(|cached| cached.metadata.as_ref())
+            .is_some_and(|metadata| metadata.config.hides(image_path))
+    }
+
     async fn can_view_folder(&self, folder_path: &str, user: Option<&str>) -> bool {
         self.resolve_folder_permissions(folder_path, user)
             .await
             .is_ok_and(|permissions| permissions.can_view)
     }
 
-    /// Record in `folders` whether `user` may view each folder that `items`
-    /// come from.
-    async fn resolve_preview_folders(
+    /// The items that `user` may view, without hidden images. The answers for
+    /// their folders are kept in `folders`.
+    async fn viewable_preview_items(
         &self,
-        items: &[super::CachedPreviewItem],
+        mut items: Vec<super::CachedPreviewItem>,
         user: Option<&str>,
         folders: &mut std::collections::HashMap<String, bool>,
-    ) {
-        for item in items {
+    ) -> Vec<super::CachedPreviewItem> {
+        for item in &items {
             self.can_view_folder_once(parent_folder(&item.path), user, folders)
                 .await;
         }
+        let cache = self.folder_cache.read_all().await;
+        items.retain(|item| {
+            let folder = parent_folder(&item.path);
+            folders.get(folder) == Some(&true)
+                && !cache
+                    .get(folder)
+                    .and_then(|cached| cached.metadata.as_ref())
+                    .is_some_and(|metadata| metadata.config.hides(&item.path))
+        });
+        items
     }
 
     /// `can_view_folder`, with the answers kept in `folders`.
@@ -1267,22 +1264,15 @@ impl Gallery {
         {
             // The root's preview items come from the whole gallery, so check the
             // folder of each one as well.
-            let mut preview_folders = std::collections::HashMap::new();
-            self.resolve_preview_folders(&cached.preview_items, user, &mut preview_folders)
+            let mut preview_items = self
+                .viewable_preview_items(cached.preview_items, user, &mut Default::default())
                 .await;
 
             // Filter out non-ready images when pregeneration is enabled
-            let mut preview_items: Vec<_> = if self.is_pregeneration_enabled() {
+            if self.is_pregeneration_enabled() {
                 let cache = self.image_cache.read_all().await;
-                cached
-                    .preview_items
-                    .iter()
-                    .filter(|p| cache.get(&p.path).map(|m| m.preview_ready).unwrap_or(false))
-                    .collect()
-            } else {
-                cached.preview_items.iter().collect()
-            };
-            preview_items.retain(|p| preview_folders.get(parent_folder(&p.path)) == Some(&true));
+                preview_items.retain(|p| cache.get(&p.path).is_some_and(|m| m.preview_ready));
+            }
 
             // Convert cached preview items to GalleryItem (minimal conversion)
             let mut items: Vec<GalleryItem> = preview_items

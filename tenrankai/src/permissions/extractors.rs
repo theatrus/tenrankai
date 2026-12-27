@@ -1,7 +1,7 @@
 #![allow(clippy::manual_async_fn)] // Required for axum 0.8 FromRequestParts trait
 
 use crate::AppState;
-use crate::permissions::{PermissionResolver, RolePermissions};
+use crate::permissions::RolePermissions;
 use axum::{
     extract::{FromRef, FromRequestParts},
     http::{StatusCode, request::Parts},
@@ -86,20 +86,15 @@ async fn resolve_permissions(
         .get(&gallery_name)
         .ok_or((StatusCode::NOT_FOUND, "Gallery not found"))?;
 
-    let permissions = if path.is_empty() {
-        PermissionResolver::new(&gallery.config.permissions, None)
-            .resolve_user_permissions(username.as_deref())
-    } else {
-        gallery
-            .resolve_folder_permissions(&path, username.as_deref())
-            .await
-    }
-    .map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to resolve permissions",
-        )
-    })?;
+    let permissions = gallery
+        .resolve_folder_permissions(&path, username.as_deref())
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to resolve permissions",
+            )
+        })?;
 
     Ok(UserPermissions {
         username,
@@ -362,12 +357,7 @@ pub async fn resolve_permissions_for_path(
         crate::permissions::PermissionError::RoleNotFound("Gallery not found".to_string()),
     )?;
 
-    let permissions = if path.is_empty() {
-        PermissionResolver::new(&gallery.config.permissions, None)
-            .resolve_user_permissions(username)?
-    } else {
-        gallery.resolve_folder_permissions(path, username).await?
-    };
+    let permissions = gallery.resolve_folder_permissions(path, username).await?;
 
     Ok(UserPermissions {
         username: username.map(String::from),
@@ -403,6 +393,7 @@ mod tests {
             source_storage,
             cache_storage,
         ));
+        gallery.refresh_folder_cache().await.unwrap();
         let mut galleries = std::collections::HashMap::new();
         galleries.insert("test".to_string(), gallery);
 
