@@ -1700,6 +1700,79 @@ async fn test_all_files_of_a_hidden_image_are_hidden() {
 }
 
 #[tokio::test]
+async fn test_versions_go_along_when_an_image_is_moved_or_copied() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    let site_dir = temp_dir.path().join("config.d/sites/test");
+    std::fs::create_dir_all(&site_dir).unwrap();
+    std::fs::write(site_dir.join("site.toml"), "").unwrap();
+    config.config_storage = Some(temp_dir.path().join("config.d").display().to_string());
+
+    let photos = temp_dir.path().join("photos");
+    let trip = photos.join("trip");
+    for folder in ["trip/__versions", "taken/__versions", "moved", "copied"] {
+        std::fs::create_dir_all(photos.join(folder)).unwrap();
+    }
+    create_test_images(&trip, 2);
+    for (file, content) in [
+        ("trip/__versions/test_000_v1.jpg", "old"),
+        ("trip/__versions/test_000_v1.toml", "tags = [\"a\"]"),
+        ("trip/__versions/test_000_v1.jpg.md", "caption"),
+        ("trip/__versions/test_001_v1.jpg", "not moved"),
+        ("taken/__versions/test_000_v1.jpg", "of another image"),
+    ] {
+        std::fs::write(photos.join(file), content).unwrap();
+    }
+    let server = TestServer::new(create_app(config, None).await);
+    let transfer = async |what: &str, from: &str, to: &str| -> serde_json::Value {
+        let path = match from {
+            "_root" => "test_000.jpg".to_string(),
+            folder => format!("{folder}/test_000.jpg"),
+        };
+        server
+            .post(&format!(
+                "/_admin/api/galleries/main/folders/{from}/images/{what}"
+            ))
+            .add_header(header::COOKIE, admin_cookie())
+            .json(&serde_json::json!({"paths": [path], "target_folder": to}))
+            .await
+            .json()
+    };
+    let content = |file: &str| std::fs::read_to_string(photos.join(file)).ok();
+    let version = |folder: &str| content(&format!("{folder}/__versions/test_000_v1.jpg"));
+    let old = Some("old".to_string());
+
+    let response = transfer("copy", "trip", "copied").await;
+    assert_eq!(response["errors"], serde_json::json!([]));
+    assert_eq!(
+        (version("trip"), version("copied")),
+        (old.clone(), old.clone())
+    );
+
+    // Neither the image nor its versions replace anything
+    for what in ["copy", "move"] {
+        let response = transfer(what, "trip", "taken").await;
+        assert_eq!(response["success"], false, "{what}");
+        assert_eq!(version("taken").as_deref(), Some("of another image"));
+        assert!(!photos.join("taken/test_000.jpg").exists());
+        assert!(trip.join("test_000.jpg").exists() && version("trip") == old);
+    }
+
+    for (from, to) in [("trip", "moved"), ("moved", "_root"), ("_root", "moved")] {
+        let response = transfer("move", from, to).await;
+        assert_eq!(response["errors"], serde_json::json!([]), "{from} to {to}");
+    }
+    assert_eq!((version("trip"), version("moved")), (None, old));
+    for sidecar in ["test_000_v1.toml", "test_000_v1.jpg.md"] {
+        let sidecar = format!("__versions/{sidecar}");
+        assert!(!trip.join(&sidecar).exists() && !photos.join(&sidecar).exists());
+        assert!(photos.join("moved").join(&sidecar).exists());
+        assert!(photos.join("copied").join(&sidecar).exists());
+    }
+    assert!(content("trip/__versions/test_001_v1.jpg").is_some());
+}
+
+#[tokio::test]
 async fn test_renamed_images_have_a_new_address_and_stay_hidden() {
     for indexing in [ImageIndexingMode::Filename, ImageIndexingMode::UniqueId] {
         let temp_dir = TempDir::new().unwrap();

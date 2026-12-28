@@ -9,11 +9,14 @@ use super::error::AdminError;
 use super::extractors::RequireAdmin;
 use super::types::*;
 use crate::cache::queue::{CacheCleanupRequest, CacheGenerationRequest};
+use crate::gallery::grouping::{FileEntry, extract_base_name};
 use crate::gallery::path_utils::{self, SidecarPaths};
+use crate::gallery::rename::sidecar_paths;
 use crate::gallery::{FolderConfig, SortDirection, SortOrder};
 use crate::permissions::types::RolePermissions;
 use crate::site::ResolvedState;
-use crate::storage::DynStorage;
+use crate::storage::{DynStorage, StorageError};
+use std::collections::BTreeSet;
 
 // ============================================================================
 // Helper Functions for File Operations
@@ -86,44 +89,64 @@ fn transform_sidecar_paths(
         .collect()
 }
 
-/// Find version files for an image in the __versions folder.
-/// Returns list of (source_path, filename) tuples.
+/// Find the versions of an image in the `__versions` folder of `source_folder`,
+/// and their sidecars. Returns the path of each, and the one that it gets in
+/// `target_folder`, or an error if a file is there already.
 async fn find_version_files(
     storage: &DynStorage,
-    folder_path: &str,
+    source_folder: &str,
+    target_folder: &str,
     filename: &str,
-) -> Vec<(String, String)> {
+) -> Result<Vec<(String, String)>, String> {
     if tenrankai_video::is_video_path(filename) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let stem = path_utils::filename(filename);
-    let base_name = crate::gallery::grouping::extract_base_name(stem);
-
-    // Check __versions folder
-    let versions_folder = if folder_path.is_empty() {
-        "__versions".to_string()
-    } else {
-        format!("{}/__versions", folder_path)
+    let versions_folder = |folder: &str| {
+        if folder.is_empty() {
+            "__versions".to_string()
+        } else {
+            format!("{}/__versions", folder)
+        }
+    };
+    let source = versions_folder(source_folder);
+    let target = versions_folder(target_folder);
+    let failed = |e| format!("Failed to look for versions of {}: {}", filename, e);
+    let entries = match storage.list(&source).await {
+        Ok(entries) => entries,
+        Err(StorageError::NotFound(_)) => return Ok(Vec::new()),
+        Err(e) => return Err(failed(e)),
     };
 
+    // The path of an entry starts at the listed folder
+    let names: BTreeSet<String> = entries
+        .into_iter()
+        .filter(|entry| !entry.is_dir)
+        .map(|entry| entry.path)
+        .collect();
+    let base_name = extract_base_name(filename);
+    let versions: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            !tenrankai_video::is_video_path(name)
+                && FileEntry::from_path(name, None, 0).is_some_and(|f| f.base_name == base_name)
+        })
+        .collect();
+    // Versions can share a sidecar
+    let sidecars: BTreeSet<String> = versions
+        .iter()
+        .flat_map(|name| sidecar_paths(name))
+        .filter(|name| names.contains(name))
+        .collect();
+
     let mut version_files = Vec::new();
-
-    // List files in __versions folder
-    if let Ok(entries) = storage.list(&versions_folder).await {
-        for entry in entries {
-            if !entry.is_dir {
-                let entry_filename = path_utils::filename(&entry.path);
-                let entry_base = crate::gallery::grouping::extract_base_name(entry_filename);
-
-                // Check if this file belongs to the same image group
-                if entry_base == base_name {
-                    version_files.push((entry.path.clone(), entry_filename.to_string()));
-                }
-            }
+    for name in sidecars.iter().chain(versions) {
+        let dest = format!("{}/{}", target, name);
+        if storage.exists(&dest).await.map_err(failed)? {
+            return Err(format!("File already exists at destination: {}", dest));
         }
+        version_files.push((format!("{}/{}", source, name), dest));
     }
-
-    version_files
+    Ok(version_files)
 }
 
 /// Serve the admin SPA HTML (requires admin authentication)
@@ -3554,6 +3577,15 @@ pub async fn move_gallery_images(
             continue;
         }
 
+        let version_files =
+            match find_version_files(storage, &source_folder, &target_folder, filename).await {
+                Ok(files) => files,
+                Err(e) => {
+                    errors.push(e);
+                    continue;
+                }
+            };
+
         // Move main image file
         if let Err(e) = storage.copy(&source_path, &dest_path).await {
             errors.push(format!("Failed to write {}: {}", filename, e));
@@ -3581,34 +3613,21 @@ pub async fn move_gallery_images(
         }
 
         // Move version files from __versions folder
-        let version_files = find_version_files(storage, &source_folder, filename).await;
-        let dest_versions_folder = if target_folder.is_empty() {
-            "__versions".to_string()
-        } else {
-            format!("{}/__versions", target_folder)
-        };
-
-        for (version_src, version_filename) in &version_files {
-            let version_dest = format!("{}/{}", dest_versions_folder, version_filename);
-
-            if let Ok(version_data) = storage.read(version_src).await
-                && storage.write(&version_dest, version_data).await.is_ok()
-            {
-                let _ = storage.delete(version_src).await;
-
-                // Also move sidecars for version files
-                let version_sidecars = find_existing_sidecars(storage, version_src).await;
-                let version_sidecar_transforms =
-                    transform_sidecar_paths(&version_sidecars, version_src, &version_dest);
-                for (src_sc, dest_sc) in version_sidecar_transforms {
-                    if let Ok(sc_data) = storage.read(&src_sc).await
-                        && storage.write(&dest_sc, sc_data).await.is_ok()
-                    {
-                        let _ = storage.delete(&src_sc).await;
-                    }
+        for (version_src, version_dest) in &version_files {
+            if let Err(e) = storage.copy(version_src, version_dest).await {
+                errors.push(format!("Failed to write {}: {}", version_dest, e));
+            } else {
+                if let Err(e) = storage.delete(version_src).await {
+                    errors.push(format!(
+                        "Failed to delete source {}: {} (file was copied)",
+                        version_src, e
+                    ));
                 }
 
                 // Queue cache cleanup/generation for version files
+                if !gallery_obj.is_media(version_src) {
+                    continue;
+                }
                 if let Some(cache_queue) = app_state.cache_queue() {
                     let _ = cache_queue
                         .submit_cleanup(CacheCleanupRequest::new(
@@ -3837,6 +3856,15 @@ pub async fn copy_gallery_images(
             continue;
         }
 
+        let version_files =
+            match find_version_files(storage, &source_folder, &target_folder, filename).await {
+                Ok(files) => files,
+                Err(e) => {
+                    errors.push(e);
+                    continue;
+                }
+            };
+
         // Copy main image file
         if let Err(e) = storage.copy(&source_path, &dest_path).await {
             errors.push(format!("Failed to write {}: {}", filename, e));
@@ -3855,33 +3883,16 @@ pub async fn copy_gallery_images(
         }
 
         // Copy version files from __versions folder
-        let version_files = find_version_files(storage, &source_folder, filename).await;
-        let dest_versions_folder = if target_folder.is_empty() {
-            "__versions".to_string()
-        } else {
-            format!("{}/__versions", target_folder)
-        };
-
-        for (version_src, version_filename) in &version_files {
-            let version_dest = format!("{}/{}", dest_versions_folder, version_filename);
-
-            if let Ok(version_data) = storage.read(version_src).await
-                && storage.write(&version_dest, version_data).await.is_ok()
-            {
-                // Also copy sidecars for version files
-                let version_sidecars = find_existing_sidecars(storage, version_src).await;
-                let version_sidecar_transforms =
-                    transform_sidecar_paths(&version_sidecars, version_src, &version_dest);
-                for (src_sc, dest_sc) in version_sidecar_transforms {
-                    if let Ok(sc_data) = storage.read(&src_sc).await {
-                        let _ = storage.write(&dest_sc, sc_data).await;
-                    }
-                }
-
+        for (version_src, version_dest) in &version_files {
+            if let Err(e) = storage.copy(version_src, version_dest).await {
+                errors.push(format!("Failed to write {}: {}", version_dest, e));
+            } else {
                 // Queue cache generation for version files
-                if let Some(cache_queue) = app_state.cache_queue() {
+                if gallery_obj.is_media(version_src)
+                    && let Some(cache_queue) = app_state.cache_queue()
+                {
                     let _ = cache_queue
-                        .submit(CacheGenerationRequest::new(&site, &gallery, &version_dest))
+                        .submit(CacheGenerationRequest::new(&site, &gallery, version_dest))
                         .await;
                 }
             }

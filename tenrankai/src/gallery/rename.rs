@@ -76,7 +76,7 @@ fn check_new_name(name: &str, is_video: bool) -> Result<(), RenameError> {
 
 /// Where the details of an image can be. Its versions share them, and the
 /// file that they are named after can be gone.
-fn sidecar_paths(file: &str) -> impl Iterator<Item = String> {
+pub(crate) fn sidecar_paths(file: &str) -> impl Iterator<Item = String> {
     [file.to_string(), canonical_metadata_path(file)]
         .into_iter()
         .flat_map(|image| {
