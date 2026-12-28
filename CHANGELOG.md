@@ -39,13 +39,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read roles without a `name`: the key of their table is their name.
 - Serve only images and videos at image addresses, and give an error when an image can't be resized.
 - Read an image again on a rescan only when it or a sidecar has changed. An image with a sidecar newer than itself was read in full on every rescan.
+- Process images of 50 megapixels and more one at a time. Several requests for the same very large image could use up the memory.
 - Resize images with `fast_image_resize`, which is about ten times faster and needs less memory: about 700 MB less for the tiles of a 93-megapixel image.
 - Update the Cargo and npm dependencies to their latest versions, including webauthn-rs 0.6, seiza 0.73 and resvg 0.51.
 - Build with Rust 1.101.0.
+- Make the "New" menu of an album readable in dark mode. It was light gray on white.
 - Analyze each image once, also with `image_indexing = "unique_id"` or `"sequence"` and for versions of an image. This goes for the "analyze" buttons too. `analyze-images` and `clear-analysis` work again, and `analyze-images` leaves out videos.
 - Never use the label of an image as its filename. With `image_indexing = "unique_id"` or `"sequence"`, sorting by hand saved an order that matched no files, and the previews on the home page gave away the filenames.
 - Fix sorting by hand: dragging an image did not always move it, and a folder inside another folder showed no images to sort.
 - Show the edges of an image in the zoom circle too. The circle was cut off at the edge of the image, and a strip along each side never came into view.
+- Play animated GIF and WebP images on their own page. Album pages keep showing their first frame, now with how long the animation takes. They stay still where faces are hidden, because only the first frame is checked for faces.
 
 ## [0.2.1] - 2026-12-08
 

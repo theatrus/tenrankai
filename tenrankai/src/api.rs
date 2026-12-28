@@ -2819,6 +2819,7 @@ roles = ["viewer"]
                         preview_ready: true,
                         transformed: false,
                         jpeg_gain_map: None,
+                        animation_ms: None,
                         source_times: None,
                     },
                 )
@@ -2898,6 +2899,7 @@ roles = ["viewer"]
                         preview_ready: true,
                         transformed: false,
                         jpeg_gain_map: None,
+                        animation_ms: None,
                         source_times: None,
                     },
                 )

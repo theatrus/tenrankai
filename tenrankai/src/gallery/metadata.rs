@@ -1,3 +1,4 @@
+use super::cache::can_be_animated;
 use super::indexing::ImageIndexer;
 use super::metadata_sources::{merge_metadata_sources, read_xmp_metadata_from_storage};
 use super::path_utils::{FileExtension, SidecarPaths};
@@ -1419,6 +1420,10 @@ impl Gallery {
             return true;
         }
 
+        if cached.animation_ms.is_none() && can_be_animated(relative_path) {
+            return true;
+        }
+
         let current = source_times(relative_path, file_mtimes);
         match cached.source_times {
             // Any difference counts, not only a later time: sync tools keep a
@@ -1508,6 +1513,17 @@ impl Gallery {
             None
         };
 
+        let animation_ms = if can_be_animated(relative_path) {
+            // Decodes all frames
+            let duration = tokio::task::spawn_blocking(move || {
+                tenrankai_image::animation_duration(&image_data)
+            })
+            .await?;
+            Some(duration.map_or(0, |duration| duration.as_millis() as u64))
+        } else {
+            None
+        };
+
         Ok(ImageMetadata {
             dimensions,
             capture_date,
@@ -1518,8 +1534,21 @@ impl Gallery {
             preview_ready: false,
             transformed,
             jpeg_gain_map,
+            animation_ms,
             source_times: None,
         })
+    }
+
+    /// How long an image takes that moves in the sizes that show animations.
+    /// It doesn't where faces are hidden, because only its first frame is
+    /// checked.
+    pub(crate) async fn animation_seconds(&self, path: &str) -> Option<f64> {
+        if !can_be_animated(path) || self.hides_faces(path) {
+            return None;
+        }
+        let cache = self.image_cache.read_all().await;
+        let duration = cache.get(path)?.animation_ms.filter(|&ms| ms > 0)?;
+        Some(duration as f64 / 1000.0)
     }
 
     pub(crate) async fn jpeg_has_gain_map(&self, path: &str) -> Result<bool, super::GalleryError> {

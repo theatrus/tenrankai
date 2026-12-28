@@ -73,6 +73,23 @@ fn jpeg_derivative_revision(path: &str, format: &str) -> &'static str {
     }
 }
 
+/// Whether an image may be animated, by its file name.
+pub(crate) fn can_be_animated(path: &str) -> bool {
+    let extension = path.rsplit('.').next().unwrap_or_default();
+    extension.eq_ignore_ascii_case("gif") || extension.eq_ignore_ascii_case("webp")
+}
+
+fn animated_derivative_revision(path: &str, size: &str, format: &str) -> &'static str {
+    if format == "webp"
+        && can_be_animated(path)
+        && ImageSize::parse(size).is_some_and(|size| size.is_animated())
+    {
+        "_animated_v1"
+    } else {
+        ""
+    }
+}
+
 pub(crate) const CACHE_FORMATS: [&str; 4] = ["jpg", "webp", "png", "avif"];
 
 pub const MAX_TILE_DIMENSION: u32 = 8192;
@@ -475,6 +492,7 @@ impl Gallery {
         }
 
         cache_key.push_str(jpeg_derivative_revision(path, format));
+        cache_key.push_str(animated_derivative_revision(path, size, format));
         cache_key.push_str(&self.faces_revision_of(path));
         self.generate_cache_key(path, &cache_key)
     }
@@ -1650,6 +1668,7 @@ mod tests {
                     preview_ready: false,
                     transformed: false,
                     jpeg_gain_map: None,
+                    animation_ms: None,
                     source_times: None,
                 },
             )
@@ -1916,6 +1935,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            animation_ms: None,
             source_times: None,
         };
 
@@ -1979,6 +1999,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            animation_ms: None,
             source_times: None,
         };
 
@@ -2160,6 +2181,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            animation_ms: None,
             source_times: None,
         };
 
@@ -2262,6 +2284,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            animation_ms: None,
             source_times: None,
         };
         gallery
@@ -2361,6 +2384,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            animation_ms: None,
             source_times: None,
         };
         gallery
@@ -2518,6 +2542,7 @@ Hidden folder
             preview_ready: false,
             transformed: false,
             jpeg_gain_map: None,
+            animation_ms: None,
             source_times: None,
         };
         gallery

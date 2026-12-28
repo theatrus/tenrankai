@@ -75,6 +75,12 @@ impl ImageSize {
         Self::WATERMARK_SIZES.contains(self)
     }
 
+    /// Whether an animated image moves in this size. The others are for pages
+    /// with many images.
+    pub fn is_animated(&self) -> bool {
+        matches!(self.base_size(), ImageSize::Medium | ImageSize::Large)
+    }
+
     /// Get the retina variant of this size
     pub fn retina_variant(&self) -> ImageSize {
         match self.base_size() {
@@ -191,6 +197,9 @@ pub struct GalleryItem {
     pub dimensions: Option<(u32, u32)>,
     pub capture_date: Option<SystemTime>,
     pub is_new: bool,
+    /// How long an image that moves on its own page takes
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub animation_seconds: Option<f64>,
     /// User-editable metadata (comments, pick status, etc.)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_metadata: Option<crate::metadata_storage::ImageUserMetadata>,
@@ -334,6 +343,10 @@ pub(crate) struct ImageMetadata {
     pub transformed: bool,
     #[serde(default)]
     pub jpeg_gain_map: Option<bool>,
+    /// How long an animated image takes, 0 for a still one. None for a format
+    /// that can't be animated, or from before the field existed.
+    #[serde(default)]
+    pub animation_ms: Option<u64>,
     /// The modification times of the image and its sidecars, as the rescan
     /// that read them saw them. None until a rescan has read the image.
     #[serde(default)]

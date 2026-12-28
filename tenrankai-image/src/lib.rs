@@ -1,5 +1,6 @@
 #![allow(clippy::let_and_return)]
 
+pub mod animation;
 pub mod error;
 pub mod formats;
 pub mod icc;
@@ -10,6 +11,7 @@ pub mod types;
 pub mod watermark;
 pub mod webp_encoder;
 
+pub use animation::{animation_duration, encode_animated_webp, is_animated};
 pub use error::ImageError;
 pub use formats::{decode_oriented, is_avif_format, is_heif_format, oriented_dimensions};
 pub use image_watermark::{ImageWatermark, WatermarkConfig, WatermarkPosition};
