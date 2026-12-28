@@ -308,6 +308,7 @@ pub async fn handle_add_gallery_command(
         hide_faces: None,
         search: false,
         show_raw: false,
+        edited_view: false,
     };
 
     storage

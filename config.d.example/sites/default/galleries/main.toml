@@ -69,6 +69,11 @@ max_per_folder = 3
 # view the folder sees them; downloading the file needs can_download_raw.
 # show_raw = true
 
+# Let people switch between all photos and the edited ones: those with
+# Lightroom or Camera Raw changes, or saved by a photo editor.
+# A folder can set this and show_raw for itself in its _folder.md.
+# edited_view = true
+
 # Optional: let people search the gallery, with a search box on its pages. It
 # finds images by tag, AI keyword, caption, folder title and, with
 # image_indexing = "filename", file name. People only find what they may see.

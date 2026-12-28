@@ -84,6 +84,7 @@ rgb = "0.8"
 
 # EXIF and metadata
 rexif = "0.7"
+memchr = "2"
 quick-xml = "0.43"
 
 # Markdown

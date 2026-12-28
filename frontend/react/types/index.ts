@@ -205,6 +205,8 @@ export interface GalleryItem {
   is_directory: boolean;
   is_new: boolean;
   animation_seconds?: number;
+  /** Only in folders with the "Edited" view */
+  edited?: boolean;
   directory_preview?: string[];
   user_metadata?: ImageUserMetadata;
 }
@@ -232,6 +234,8 @@ export interface GalleryData {
   max_columns: number;
   sort_order?: SortOrder;
   sort_direction?: SortDirection;
+  /** Whether to offer a view of only the edited images */
+  edited_view?: boolean;
   share_url?: string;
   base_url?: string;
   /** Set on the page with all images that have this tag */

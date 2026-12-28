@@ -391,6 +391,7 @@ pub struct SiteGalleryInfo {
     pub find_duplicates: bool,
     pub search: bool,
     pub show_raw: bool,
+    pub edited_view: bool,
     pub video: Option<tenrankai_video::VideoSettings>,
     pub name: String,
     pub url_prefix: String,
@@ -424,6 +425,8 @@ pub struct CreateGalleryRequest {
     pub search: Option<bool>,
     #[serde(default)]
     pub show_raw: Option<bool>,
+    #[serde(default)]
+    pub edited_view: Option<bool>,
     #[serde(default)]
     pub video: Option<tenrankai_video::VideoSettings>,
     #[serde(default)]
@@ -635,6 +638,8 @@ pub struct FolderListResponse {
 pub struct FolderPermissionsResponse {
     /// Null: as the folder above it, or the gallery
     pub hide_faces: Option<crate::gallery::FolderHideFaces>,
+    pub show_raw: Option<bool>,
+    pub edited_view: Option<bool>,
     pub hidden: bool,
     #[serde(default)]
     pub hidden_images: Vec<String>,
@@ -657,6 +662,10 @@ pub struct UpdateFolderPermissionsRequest {
     /// Left out: keep the setting. Null: remove it.
     #[serde(default, deserialize_with = "present_or_null")]
     pub hide_faces: Option<Option<crate::gallery::FolderHideFaces>>,
+    #[serde(default, deserialize_with = "present_or_null")]
+    pub show_raw: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "present_or_null")]
+    pub edited_view: Option<Option<bool>>,
     pub hidden: bool,
     /// Left out: they stay as they are
     #[serde(default)]

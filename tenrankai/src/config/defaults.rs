@@ -169,6 +169,7 @@ impl Default for GallerySystemConfig {
             hide_faces: None,
             search: false,
             show_raw: false,
+            edited_view: false,
         }
     }
 }

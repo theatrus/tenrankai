@@ -6204,6 +6204,7 @@ dependencies = [
  "liquid",
  "liquid-core",
  "lru 0.19.2",
+ "memchr",
  "mime_guess",
  "num_cpus",
  "pulldown-cmark",

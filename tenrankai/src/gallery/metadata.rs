@@ -1,6 +1,8 @@
 use super::cache::can_be_animated;
+use super::core::parent_folder;
+use super::edited;
 use super::indexing::ImageIndexer;
-use super::metadata_sources::{merge_metadata_sources, read_xmp_metadata_from_storage};
+use super::metadata_sources::{merge_metadata_sources, parse_xmp_content};
 use super::path_utils::{FileExtension, SidecarPaths};
 use super::{CameraInfo, Gallery, ImageMetadata, LocationInfo, SourceTimes};
 use crate::storage::header_sizes;
@@ -26,6 +28,30 @@ struct FolderEntryClassification {
     total_size: u64,
     /// RAW files shown as images
     shown_raws: std::collections::HashSet<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct ExifDetails {
+    pub capture_date: Option<SystemTime>,
+    pub camera_info: Option<CameraInfo>,
+    pub location_info: Option<LocationInfo>,
+    /// The camera's firmware or the program that wrote the file
+    pub software: Option<String>,
+}
+
+impl From<&rexif::ExifData> for ExifDetails {
+    fn from(exif: &rexif::ExifData) -> Self {
+        Self {
+            capture_date: extract_capture_date(exif),
+            camera_info: extract_camera_info(exif),
+            location_info: extract_location_info(exif),
+            software: exif
+                .entries
+                .iter()
+                .find(|entry| entry.tag == rexif::ExifTag::Software)
+                .map(|entry| entry.value_more_readable.trim().to_string()),
+        }
+    }
 }
 
 fn extract_camera_info(exif: &rexif::ExifData) -> Option<CameraInfo> {
@@ -351,7 +377,7 @@ impl Gallery {
         &self,
         image_data: &[u8],
         relative_path: &str,
-    ) -> (Option<SystemTime>, Option<CameraInfo>, Option<LocationInfo>) {
+    ) -> ExifDetails {
         // Check file extension to determine extraction method
         let extension = relative_path.rsplit('.').next().map(|s| s.to_lowercase());
 
@@ -367,24 +393,22 @@ impl Gallery {
                         let (result, _warnings) = rexif::parse_buffer_quiet(&exif_bytes);
                         match result {
                             Ok(exif_data) => {
-                                let capture_date = extract_capture_date(&exif_data);
-                                let camera_info = extract_camera_info(&exif_data);
-                                let location_info = extract_location_info(&exif_data);
+                                let details = ExifDetails::from(&exif_data);
                                 debug!("Successfully extracted EXIF from AVIF: {}", relative_path);
-                                (capture_date, camera_info, location_info)
+                                details
                             }
                             Err(e) => {
                                 trace!(
                                     "Failed to parse EXIF data from AVIF {}: {}",
                                     relative_path, e
                                 );
-                                (None, None, None)
+                                ExifDetails::default()
                             }
                         }
                     }
                     None => {
                         trace!("No EXIF data found in AVIF: {}", relative_path);
-                        (None, None, None)
+                        ExifDetails::default()
                     }
                 }
             }
@@ -396,24 +420,22 @@ impl Gallery {
                         let (result, _warnings) = rexif::parse_buffer_quiet(&exif_bytes);
                         match result {
                             Ok(exif_data) => {
-                                let capture_date = extract_capture_date(&exif_data);
-                                let camera_info = extract_camera_info(&exif_data);
-                                let location_info = extract_location_info(&exif_data);
+                                let details = ExifDetails::from(&exif_data);
                                 debug!("Successfully extracted EXIF from HEIC: {}", relative_path);
-                                (capture_date, camera_info, location_info)
+                                details
                             }
                             Err(e) => {
                                 trace!(
                                     "Failed to parse EXIF data from HEIC {}: {}",
                                     relative_path, e
                                 );
-                                (None, None, None)
+                                ExifDetails::default()
                             }
                         }
                     }
                     None => {
                         trace!("No EXIF data found in HEIC: {}", relative_path);
-                        (None, None, None)
+                        ExifDetails::default()
                     }
                 }
             }
@@ -422,15 +444,10 @@ impl Gallery {
                 // Use quiet version to avoid stderr spam from malformed EXIF tags
                 let (result, _warnings) = rexif::parse_buffer_quiet(image_data);
                 match result {
-                    Ok(exif_data) => {
-                        let capture_date = extract_capture_date(&exif_data);
-                        let camera_info = extract_camera_info(&exif_data);
-                        let location_info = extract_location_info(&exif_data);
-                        (capture_date, camera_info, location_info)
-                    }
+                    Ok(exif_data) => ExifDetails::from(&exif_data),
                     Err(e) => {
                         trace!("No EXIF data for {}: {}", relative_path, e);
-                        (None, None, None)
+                        ExifDetails::default()
                     }
                 }
             }
@@ -611,7 +628,7 @@ impl Gallery {
         }
         self.new_images.add(new_images);
 
-        self.set_folder_hide_faces(self.folder_cache.read_all().await.iter());
+        self.set_folder_settings_from(self.folder_cache.read_all().await.iter());
 
         // Bubble up count and size changes to parent folders
         let mut current = folder_path.to_string();
@@ -793,6 +810,7 @@ impl Gallery {
 
         let loop_start = std::time::Instant::now();
 
+        self.read_folder_settings(&entries).await;
         let shown_raws = self.shown_raws(files_in(&entries));
 
         // First pass: collect all image paths and determine which need refresh
@@ -945,7 +963,7 @@ impl Gallery {
         // Check if storage has a newer cache file before expensive refresh
         match self.folder_cache.load_if_newer(&self.cache_storage).await {
             Ok(true) => {
-                self.set_folder_hide_faces(self.folder_cache.read_all().await.iter());
+                self.set_folder_settings_from(self.folder_cache.read_all().await.iter());
                 info!(
                     "Folder cache reloaded from storage ({} entries)",
                     self.folder_cache.len().await
@@ -965,8 +983,6 @@ impl Gallery {
         // 1. Get all entries in a single recursive call
         let all_entries = self.source_storage.list_recursive("").await?;
 
-        let shown_raws = self.shown_raws(files_in(&all_entries));
-
         // 2. Collect all folder paths (including root)
         let mut folder_paths: HashSet<String> = HashSet::new();
         folder_paths.insert(String::new()); // root folder
@@ -977,7 +993,45 @@ impl Gallery {
             }
         }
 
-        // 3. Build parent -> direct children mapping
+        // 3. Read _folder.md for each folder and identify hidden folders
+        let mut folder_metadata: HashMap<
+            String,
+            (Option<super::FolderMetadata>, Option<std::time::SystemTime>),
+        > = HashMap::new();
+        let mut hidden_folders: HashSet<String> = HashSet::new();
+
+        for folder_path in &folder_paths {
+            let metadata = self.read_folder_metadata_from_storage(folder_path).await;
+
+            // Get the last modified time of the _folder.md file
+            let folder_md_path = if folder_path.is_empty() {
+                "_folder.md".to_string()
+            } else {
+                format!("{}/_folder.md", folder_path)
+            };
+            let last_modified = self
+                .source_storage
+                .metadata(&folder_md_path)
+                .await
+                .ok()
+                .and_then(|m| m.last_modified);
+
+            // Check if this folder is hidden
+            if metadata.as_ref().map(|m| m.config.hidden).unwrap_or(false) {
+                hidden_folders.insert(folder_path.clone());
+            }
+
+            folder_metadata.insert(folder_path.clone(), (metadata, last_modified));
+        }
+
+        self.set_folder_settings(
+            folder_metadata
+                .iter()
+                .filter_map(|(folder, (metadata, _))| Some((folder, &metadata.as_ref()?.config))),
+        );
+        let shown_raws = self.shown_raws(files_in(&all_entries));
+
+        // 4. Build parent -> direct children mapping
         // For each folder: (subdirectory names, image paths)
         let mut folder_children: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
         // Also collect all groupable files (images + RAW) with metadata for grouping
@@ -1036,37 +1090,6 @@ impl Gallery {
                     file_size,
                 ));
             }
-        }
-
-        // 4. Read _folder.md for each folder and identify hidden folders
-        let mut folder_metadata: HashMap<
-            String,
-            (Option<super::FolderMetadata>, Option<std::time::SystemTime>),
-        > = HashMap::new();
-        let mut hidden_folders: HashSet<String> = HashSet::new();
-
-        for folder_path in &folder_paths {
-            let metadata = self.read_folder_metadata_from_storage(folder_path).await;
-
-            // Get the last modified time of the _folder.md file
-            let folder_md_path = if folder_path.is_empty() {
-                "_folder.md".to_string()
-            } else {
-                format!("{}/_folder.md", folder_path)
-            };
-            let last_modified = self
-                .source_storage
-                .metadata(&folder_md_path)
-                .await
-                .ok()
-                .and_then(|m| m.last_modified);
-
-            // Check if this folder is hidden
-            if metadata.as_ref().map(|m| m.config.hidden).unwrap_or(false) {
-                hidden_folders.insert(folder_path.clone());
-            }
-
-            folder_metadata.insert(folder_path.clone(), (metadata, last_modified));
         }
 
         // 5. Check if a folder is effectively hidden (it or any ancestor is hidden, or has __ prefix)
@@ -1314,7 +1337,7 @@ impl Gallery {
         // Drop the read lock before replacing cache (we're done with indexer now)
         drop(indexer);
 
-        self.set_folder_hide_faces(new_cache.iter());
+        self.set_folder_settings_from(new_cache.iter());
 
         let new_images = self.images_not_cached_yet(&new_cache).await;
 
@@ -1447,6 +1470,13 @@ impl Gallery {
             return true;
         }
 
+        if cached.edited.is_none()
+            && !tenrankai_video::is_video_path(relative_path)
+            && self.edited_view_in(parent_folder(relative_path))
+        {
+            return true;
+        }
+
         let current = source_times(relative_path, file_mtimes);
         match cached.source_times {
             // Any difference counts, not only a later time: sync tools keep a
@@ -1493,8 +1523,12 @@ impl Gallery {
         };
 
         // Extract EXIF data from the image bytes
-        let (mut capture_date, mut exif_camera_info, exif_location_info) =
-            self.extract_all_exif_data_from_bytes(&image_data, relative_path);
+        let ExifDetails {
+            mut capture_date,
+            camera_info: mut exif_camera_info,
+            location_info: exif_location_info,
+            software,
+        } = self.extract_all_exif_data_from_bytes(&image_data, relative_path);
 
         // Get image dimensions from the data we have
         let (dimensions, transformed) = match &raw {
@@ -1512,8 +1546,11 @@ impl Gallery {
         let sidecars = SidecarPaths::for_image(relative_path);
 
         // Check for XMP sidecar file using storage
-        let xmp_metadata =
-            read_xmp_metadata_from_storage(&self.source_storage, &sidecars.xmp).await;
+        let xmp = self.source_storage.read_to_string(&sidecars.xmp).await.ok();
+        let xmp_metadata = xmp.as_deref().and_then(parse_xmp_content);
+        let edited = xmp.as_deref().is_some_and(edited::has_changes)
+            || edited::embedded_xmp(&image_data).is_some_and(|xmp| edited::has_changes(&xmp))
+            || (raw.is_none() && software.as_deref().is_some_and(edited::is_editor));
 
         // Load user metadata from storage (handles both .md and .toml sidecars with caching)
         let user_metadata = self
@@ -1580,6 +1617,7 @@ impl Gallery {
             transformed,
             jpeg_gain_map,
             animation_ms,
+            edited: Some(edited),
             source_times: None,
         })
     }
@@ -1838,8 +1876,11 @@ mod tests {
             }
         }
 
-        let (_capture_date, camera_info, location_info) =
-            gallery.extract_all_exif_data_from_bytes(&image_data, relative_path);
+        let ExifDetails {
+            camera_info,
+            location_info,
+            ..
+        } = gallery.extract_all_exif_data_from_bytes(&image_data, relative_path);
 
         // Verify GPS coordinates were extracted
         assert!(

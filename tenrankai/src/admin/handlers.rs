@@ -1176,6 +1176,7 @@ pub async fn list_site_galleries(
                 find_duplicates: config.find_duplicates,
                 search: config.search,
                 show_raw: config.show_raw,
+                edited_view: config.edited_view,
                 video: config.video.clone(),
                 name,
                 url_prefix: config.url_prefix,
@@ -1227,6 +1228,7 @@ pub async fn get_site_gallery(
         find_duplicates: config.find_duplicates,
         search: config.search,
         show_raw: config.show_raw,
+        edited_view: config.edited_view,
         video: config.video.clone(),
         name,
         url_prefix: config.url_prefix,
@@ -1469,6 +1471,7 @@ async fn save_gallery_config(
             hide_faces: request.hide_faces.clone().unwrap_or(existing.hide_faces),
             search: request.search.unwrap_or(existing.search),
             show_raw: request.show_raw.unwrap_or(existing.show_raw),
+            edited_view: request.edited_view.unwrap_or(existing.edited_view),
         }
     } else if let Some(proto) = prototype_config {
         // New gallery - use prototype config as template
@@ -1513,6 +1516,7 @@ async fn save_gallery_config(
             hide_faces: request.hide_faces.clone().unwrap_or(proto.hide_faces),
             search: request.search.unwrap_or(proto.search),
             show_raw: request.show_raw.unwrap_or(proto.show_raw),
+            edited_view: request.edited_view.unwrap_or(proto.edited_view),
         }
     } else {
         // New gallery - use hardcoded defaults (no prototype available)
@@ -1562,6 +1566,7 @@ async fn save_gallery_config(
             hide_faces: request.hide_faces.clone().flatten(),
             search: request.search.unwrap_or(false),
             show_raw: request.show_raw.unwrap_or(false),
+            edited_view: request.edited_view.unwrap_or(false),
         }
     };
 
@@ -1581,6 +1586,7 @@ async fn save_gallery_config(
         find_duplicates: stored_config.find_duplicates,
         search: stored_config.search,
         show_raw: stored_config.show_raw,
+        edited_view: stored_config.edited_view,
         video: stored_config.video.clone(),
         name: name.to_string(),
         url_prefix: request.url_prefix,
@@ -2014,9 +2020,17 @@ pub async fn get_folder_permissions(
     // read_folder_metadata_full returns Option<FolderMetadata>
     let metadata = gallery_obj.read_folder_metadata_full(&folder_path).await;
 
-    let hide_faces = metadata
+    let (hide_faces, show_raw, edited_view) = metadata
         .as_ref()
-        .and_then(|meta| meta.config.hide_faces.clone());
+        .map(|meta| {
+            let config = &meta.config;
+            (
+                config.hide_faces.clone(),
+                config.show_raw,
+                config.edited_view,
+            )
+        })
+        .unwrap_or_default();
     let (
         hidden,
         hidden_images,
@@ -2099,6 +2113,8 @@ pub async fn get_folder_permissions(
 
     Ok(Json(FolderPermissionsResponse {
         hide_faces,
+        show_raw,
+        edited_view,
         hidden,
         hidden_images,
         permissions,
@@ -2274,9 +2290,18 @@ pub async fn update_folder_permissions(
     if let Some(hide_faces) = &request.hide_faces {
         file.set_hide_faces(hide_faces.as_ref());
     }
+    let before = file.config().map_err(AdminError::BadRequest)?;
+    if let Some(on) = request.show_raw {
+        file.set_switch("show_raw", on);
+    }
+    if let Some(on) = request.edited_view {
+        file.set_switch("edited_view", on);
+    }
     let FolderConfig {
         hidden_images,
         hide_faces,
+        show_raw,
+        edited_view,
         ..
     } = file.config().map_err(AdminError::BadRequest)?;
     gallery_obj.write_folder_file(&folder_path, &file).await?;
@@ -2286,9 +2311,14 @@ pub async fn update_folder_permissions(
         .refresh_folder_cache()
         .await
         .map_err(|e| AdminError::Internal(format!("Failed to refresh folder cache: {}", e)))?;
+    if (before.show_raw, before.edited_view) != (show_raw, edited_view) {
+        gallery_obj.rescan.notify_one();
+    }
 
     Ok(Json(FolderPermissionsResponse {
         hide_faces,
+        show_raw,
+        edited_view,
         hidden: request.hidden,
         hidden_images,
         permissions: request.permissions,

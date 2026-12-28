@@ -76,6 +76,8 @@ struct Options {
     show_raw: bool,
     can_download_raw: bool,
     hide_faces: Option<HideFaces>,
+    /// For the `_folder.md` of the album
+    album: &'static str,
 }
 
 async fn server(directory: &TempDir, options: Options) -> TestServer {
@@ -91,6 +93,17 @@ async fn server(directory: &TempDir, options: Options) -> TestServer {
     write("broken.ARW", b"not a photo");
     write("phone.dng", &raw_file_with_exif_at_the_end(&landscape()));
     write("face.ARW", &raw_file(FACE, false));
+    write(
+        "alone.xmp",
+        br#"<x:xmpmeta><rdf:RDF><rdf:Description crs:Exposure2012="+0.50"/></rdf:RDF></x:xmpmeta>"#,
+    );
+    write(
+        "both.xmp",
+        br#"<x:xmpmeta><rdf:RDF><rdf:Description crs:Exposure2012="0.00"/></rdf:RDF></x:xmpmeta>"#,
+    );
+    std::fs::create_dir_all(photos.join("album/below")).unwrap();
+    write("below/deep.CR2", &raw_file(&landscape(), false));
+    write("_folder.md", options.album.as_bytes());
     let permissions = RolePermissions {
         can_view: true,
         can_read_metadata: true,
@@ -153,6 +166,7 @@ fn options() -> Options {
         show_raw: true,
         can_download_raw: false,
         hide_faces: None,
+        album: "",
     }
 }
 
@@ -324,4 +338,69 @@ async fn hides_faces_in_raw_files() {
         changes.push(sum as f32 / original.pixels().len() as f32);
     }
     assert!(changes[0] < 8.0 && changes[1] > 12.0, "{changes:?}");
+}
+
+#[tokio::test]
+async fn a_folder_can_have_its_own_raw_setting() {
+    let below = format!("{FOLDER}/below");
+    for (gallery, album) in [
+        (false, "+++\nshow_raw = true\n+++\n"),
+        (true, "+++\nshow_raw = false\n+++\n"),
+    ] {
+        let directory = TempDir::new().unwrap();
+        let server = server(
+            &directory,
+            Options {
+                show_raw: gallery,
+                album,
+                ..options()
+            },
+        )
+        .await;
+        let folder: Value = server.get(FOLDER).await.json();
+        let shown = names(&folder).contains(&"album/alone.CR2".to_string());
+        assert_eq!(shown, !gallery, "{folder}");
+        let folder: Value = server.get(&below).await.json();
+        assert_eq!(names(&folder).len(), usize::from(!gallery), "{folder}");
+        let image = server
+            .get("/gallery/image/album/below/deep.CR2?size=medium")
+            .await;
+        let status = if gallery {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::OK
+        };
+        assert_eq!(image.status_code(), status);
+    }
+}
+
+#[tokio::test]
+async fn tells_which_images_are_edited_where_the_folder_asks_for_it() {
+    for (album, asked) in [("", false), ("+++\nedited_view = true\n+++\n", true)] {
+        let directory = TempDir::new().unwrap();
+        let server = server(&directory, Options { album, ..options() }).await;
+        // The rescan that reads the images doesn't run here, but their pages do.
+        for name in ["alone.CR2", "both.jpg"] {
+            let page = server
+                .get(&format!("/api/gallery/main/image/album/{name}"))
+                .await;
+            assert_eq!(page.status_code(), StatusCode::OK);
+        }
+        let folder: Value = server.get(FOLDER).await.json();
+        assert_eq!(folder["edited_view"], asked);
+        let edited = |name: &str| {
+            folder["images"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|image| image["path"] == name)
+                .unwrap()["edited"]
+                .clone()
+        };
+        let expected = |edited: bool| if asked { json!(edited) } else { Value::Null };
+        assert_eq!(edited("album/alone.CR2"), expected(true));
+        assert_eq!(edited("album/both.jpg"), expected(false));
+        let below: Value = server.get(&format!("{FOLDER}/below")).await.json();
+        assert_eq!(below["edited_view"], asked);
+    }
 }

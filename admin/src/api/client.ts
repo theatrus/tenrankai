@@ -123,6 +123,7 @@ export interface SiteGalleryInfo {
   hide_faces?: HideFaces | null;
   find_duplicates?: boolean;
   show_raw?: boolean;
+  edited_view?: boolean;
   search?: boolean;
   video?: VideoSettings | null;
   name: string;
@@ -145,6 +146,7 @@ export interface CreateGalleryRequest {
   hide_faces?: HideFaces | null;
   find_duplicates?: boolean;
   show_raw?: boolean;
+  edited_view?: boolean;
   search?: boolean;
   enable_video?: boolean;
   video?: VideoSettings | null;
@@ -198,6 +200,8 @@ export interface FolderListResponse {
 export interface FolderPermissions {
   /** Null: as the folder above, or the gallery */
   hide_faces?: HideFaces | boolean | null;
+  show_raw?: boolean | null;
+  edited_view?: boolean | null;
   hidden: boolean;
   permissions: PermissionConfig;
   description: string;
@@ -211,6 +215,8 @@ export interface FolderPermissions {
 export interface UpdateFolderPermissionsRequest {
   /** Null: as the folder above, or the gallery */
   hide_faces?: HideFaces | boolean | null;
+  show_raw?: boolean | null;
+  edited_view?: boolean | null;
   hidden: boolean;
   permissions: PermissionConfig;
   description: string;

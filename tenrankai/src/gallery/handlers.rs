@@ -517,6 +517,7 @@ async fn render_found_images(
         max_columns: config.max_columns.unwrap_or(2),
         sort_order: super::types::SortOrder::default().to_string(),
         sort_direction: super::types::SortDirection::default().to_string(),
+        edited_view: false,
         share_url: None,
         base_url: app_state.base_url().map(String::from),
         tag: found.tag,

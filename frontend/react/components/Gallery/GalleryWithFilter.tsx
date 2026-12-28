@@ -30,10 +30,19 @@ interface GalleryWithFilterProps {
   sortOrder?: SortOrder;
   sortDirection?: SortDirection;
   onSortChanged?: () => void;
+  editedView?: boolean;
 }
 
+const readEditedOnly = (key: string): boolean => {
+  try {
+    return window.localStorage.getItem(key) === 'true';
+  } catch {
+    return false;
+  }
+};
+
 export const GalleryWithFilter: React.FC<GalleryWithFilterProps> = ({
-  images,
+  images: allImages,
   galleryUrl,
   permissions,
   filterMount,
@@ -55,7 +64,23 @@ export const GalleryWithFilter: React.FC<GalleryWithFilterProps> = ({
   sortOrder,
   sortDirection,
   onSortChanged,
+  editedView = false,
 }) => {
+  const editedOnlyKey = `gallery-edited-only:${galleryName}`;
+  const [editedChosen, setEditedChosen] = useState(() => readEditedOnly(editedOnlyKey));
+  const editedOnly = editedView && editedChosen;
+  const images = React.useMemo(
+    () => (editedOnly ? allImages.filter(image => image.edited) : allImages),
+    [allImages, editedOnly]
+  );
+
+  const handleEditedOnlyChange = useCallback((chosen: boolean) => {
+    setEditedChosen(chosen);
+    try {
+      window.localStorage.setItem(editedOnlyKey, String(chosen));
+    } catch { /* The choice then lasts until the next page. */ }
+  }, [editedOnlyKey]);
+
   const getInitialFilter = (): FilterType => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -137,19 +162,29 @@ export const GalleryWithFilter: React.FC<GalleryWithFilterProps> = ({
     });
   }, [images, activeFilter, permissions]);
 
+  const showFilterBar = !!permissions?.can_read_metadata || editedView || allImages.some(image => image.media_kind === 'video');
+  const editedCount = editedView ? allImages.filter(image => image.edited).length : 0;
+  const filterBar = (
+    <FilterBar
+      activeFilter={activeFilter}
+      onFilterChange={handleFilterChange}
+      counts={filterCounts}
+      canReadMetadata={!!permissions?.can_read_metadata}
+      editedView={editedView ? {
+        editedOnly,
+        all: allImages.length,
+        edited: editedCount,
+        onChange: handleEditedOnlyChange,
+      } : undefined}
+    />
+  );
+
   const filterRootRef = React.useRef<Root | null>(null);
 
   React.useEffect(() => {
-    if (filterMount && (permissions?.can_read_metadata || images.some(image => image.media_kind === 'video')) && !filterRootRef.current) {
+    if (filterMount && showFilterBar && !filterRootRef.current) {
       filterRootRef.current = createRoot(filterMount);
-      filterRootRef.current.render(
-        <FilterBar
-          activeFilter={activeFilter}
-          onFilterChange={handleFilterChange}
-          counts={filterCounts}
-          canReadMetadata={!!permissions?.can_read_metadata}
-        />
-      );
+      filterRootRef.current.render(filterBar);
     }
 
     return () => {
@@ -163,20 +198,16 @@ export const GalleryWithFilter: React.FC<GalleryWithFilterProps> = ({
   }, [filterMount, permissions?.can_read_metadata]);
 
   React.useEffect(() => {
-    if (filterRootRef.current && (permissions?.can_read_metadata || images.some(image => image.media_kind === 'video'))) {
-      filterRootRef.current.render(
-        <FilterBar
-          activeFilter={activeFilter}
-          onFilterChange={handleFilterChange}
-          counts={filterCounts}
-          canReadMetadata={!!permissions?.can_read_metadata}
-        />
-      );
+    if (filterRootRef.current && showFilterBar) {
+      filterRootRef.current.render(filterBar);
     }
-  }, [activeFilter, filterCounts, handleFilterChange, permissions?.can_read_metadata]);
+  }, [activeFilter, filterCounts, handleFilterChange, permissions?.can_read_metadata, editedOnly, editedCount]);
 
   return (
     <>
+      {editedOnly && images.length === 0 && (
+        <p className="no-edited-images">This folder has no edited photos.</p>
+      )}
       <MasonryGrid
         images={filteredImages}
         galleryUrl={galleryUrl}
@@ -201,7 +232,7 @@ export const GalleryWithFilter: React.FC<GalleryWithFilterProps> = ({
           onCancel={onCancelManage}
           sortOrder={sortOrder}
           sortDirection={sortDirection}
-          images={images}
+          images={allImages}
           onSortChanged={onSortChanged}
         />,
         toolbarMount

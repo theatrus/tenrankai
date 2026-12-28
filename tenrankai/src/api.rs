@@ -142,6 +142,8 @@ pub struct GalleryApiResponse {
     pub max_columns: u8,
     pub sort_order: String,
     pub sort_direction: String,
+    /// Whether to offer a view of only the edited images
+    pub edited_view: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -493,6 +495,8 @@ pub async fn gallery_api_handler_for_named(
         }
     };
 
+    let edited_view = gallery.edited_view_in(&path);
+
     Ok(Json(GalleryApiResponse {
         video_enabled: gallery.config.video.is_some(),
         max_video_upload_bytes: gallery
@@ -517,6 +521,7 @@ pub async fn gallery_api_handler_for_named(
         max_columns: max_columns.unwrap_or(2),
         sort_order: sort_order.to_string(),
         sort_direction: sort_direction.to_string(),
+        edited_view,
         share_url,
         base_url: app_state.base_url().map(String::from),
         tag: None,
@@ -2820,6 +2825,7 @@ roles = ["viewer"]
                         transformed: false,
                         jpeg_gain_map: None,
                         animation_ms: None,
+                        edited: None,
                         source_times: None,
                     },
                 )
@@ -2900,6 +2906,7 @@ roles = ["viewer"]
                         transformed: false,
                         jpeg_gain_map: None,
                         animation_ms: None,
+                        edited: None,
                         source_times: None,
                     },
                 )
