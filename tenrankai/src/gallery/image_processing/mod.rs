@@ -1,5 +1,6 @@
 // Image processing module - handles image resizing, format conversion, and serving
 pub mod formats;
+mod permit;
 mod resize;
 mod serve;
 mod types;

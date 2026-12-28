@@ -124,6 +124,8 @@ pub struct Gallery {
     pub(crate) shutdown_flag: Arc<AtomicBool>,
     /// Shared processing pool for images and videos (prevents resource exhaustion)
     pub(crate) image_processing_semaphore: Arc<Semaphore>,
+    /// Lets only one very large image into the processing pool at a time
+    pub(crate) large_image_semaphore: Arc<Semaphore>,
     /// Counter for active processing tasks, including async video jobs (for shutdown)
     pub(crate) active_blocking_tasks: Arc<AtomicUsize>,
     /// Loaded image watermark (if configured)
@@ -225,6 +227,7 @@ impl Gallery {
             // Limit concurrent image processing to prevent memory exhaustion
             // Use number of CPUs as the limit for a reasonable balance
             image_processing_semaphore: Arc::new(Semaphore::new(num_cpus::get())),
+            large_image_semaphore: Arc::new(Semaphore::new(1)),
             active_blocking_tasks: Arc::new(AtomicUsize::new(0)),
             image_watermark: None,
             image_watermark_hash: None,

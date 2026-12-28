@@ -80,14 +80,7 @@ impl Gallery {
             let runtime_handle = Handle::current();
 
             // Acquire semaphore permit to limit concurrent image processing
-            let permit = self
-                .image_processing_semaphore
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(|_| {
-                    GalleryError::ProcessingError("Image processing semaphore closed".to_string())
-                })?;
+            let permit = self.image_permit(relative_path).await?;
 
             // Track this blocking task for graceful shutdown
             let _task_guard = self.track_blocking_task();
@@ -299,14 +292,7 @@ impl Gallery {
             // We're the executor, generate the image
 
             // Acquire semaphore permit to limit concurrent image processing
-            let permit = self
-                .image_processing_semaphore
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(|_| {
-                    GalleryError::ProcessingError("Image processing semaphore closed".to_string())
-                })?;
+            let permit = self.image_permit(relative_path).await?;
 
             // Ensure cache directory exists using storage
             self.cache_storage.create_dir("").await?;
@@ -414,14 +400,7 @@ impl Gallery {
             // We're the executor, generate all tiles for this image
 
             // Acquire semaphore permit to limit concurrent image processing
-            let permit = self
-                .image_processing_semaphore
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(|_| {
-                    GalleryError::ProcessingError("Image processing semaphore closed".to_string())
-                })?;
+            let permit = self.image_permit(relative_path).await?;
 
             // Ensure cache directory exists using storage
             self.cache_storage.create_dir("").await?;

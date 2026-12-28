@@ -407,12 +407,7 @@ impl Gallery {
         work: impl FnOnce(ImageLoader, &Handle) -> Result<T, GalleryError> + Send + 'static,
     ) -> Result<T, GalleryError> {
         self.cache_storage.create_dir("").await?;
-        let permit = self
-            .image_processing_semaphore
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|e| GalleryError::ProcessingError(e.to_string()))?;
+        let permit = self.image_permit(path).await?;
         let loader = self.image_loader(path);
         let handle = Handle::current();
         tokio::task::spawn_blocking(move || {
