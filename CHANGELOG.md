@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apply the `[permissions]` in the `_folder.md` of a gallery's top folder to that folder too. They only counted for the folders below it.
 - Hide all versions and the RAW file of a hidden image, also from metadata, comments, previews and downloads. A new version of a hidden image was shown.
 - Hide the copy of a hidden image too.
+- Move and copy the versions in `__versions` along with an image. They stayed behind.
 - Read roles without a `name`: the key of their table is their name.
 - Serve only images and videos at image addresses, and give an error when an image can't be resized.
 - Read an image again on a rescan only when it or a sidecar has changed. An image with a sidecar newer than itself was read in full on every rescan.
