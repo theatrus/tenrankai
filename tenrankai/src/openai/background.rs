@@ -4,42 +4,41 @@
 
 use super::{ImageContext, LocationContext};
 use crate::gallery::Gallery;
-use crate::image_analyzer::ImageAnalyzer;
+use crate::image_analyzer::{BackgroundRuns, ImageAnalyzer};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
-/// Get the analyzer ready and, with `runs`, start background image analysis
-/// for all galleries. `runs` has the minutes between runs and the images in each.
+/// Get the analyzer ready and start the background image analysis that `runs`
+/// asks for, for all galleries.
 pub fn start_background_analysis(
     analyzer: Arc<ImageAnalyzer>,
     galleries: Arc<std::collections::HashMap<String, Arc<Gallery>>>,
-    runs: Option<(u64, usize)>,
+    runs: BackgroundRuns,
     shutdown_token: CancellationToken,
 ) {
+    if runs.new_images {
+        for gallery in galleries.values() {
+            gallery.new_images.listen();
+        }
+    }
     tokio::spawn(async move {
         tokio::select! {
             _ = shutdown_token.cancelled() => return,
-            result = analyzer.prepare() => {
-                if let Err(e) = result {
-                    error!("The image analysis is not ready: {}", e);
-                }
-            }
+            _ = until_ready(|| analyzer.prepare()) => {}
         }
-        let Some((interval_minutes, batch_size)) = runs else {
+        if runs.all_images.is_none() && !runs.new_images {
             return;
-        };
-        info!(
-            "Starting background image analysis (interval: {} minutes, batch size: {})",
-            interval_minutes, batch_size
-        );
+        }
+        if let Some((minutes, images)) = runs.all_images {
+            info!(
+                "Starting background image analysis (interval: {minutes} minutes, batch size: {images})"
+            );
+        }
+        let (interval_minutes, batch_size) = runs.all_images.unwrap_or_default();
         let interval = std::time::Duration::from_secs(interval_minutes * 60);
-        // OpenAI costs money, so there the batch size stays the limit.
-        let is_local = matches!(*analyzer, ImageAnalyzer::Local(_));
-        if is_local {
-            for gallery in galleries.values() {
-                gallery.new_images.listen();
-            }
+        if runs.new_images {
+            info!("Analyzing new images as soon as they are there");
         }
 
         // Initial delay to let server fully start
@@ -53,16 +52,14 @@ pub fn start_background_analysis(
                     info!("Background image analysis shutting down");
                     break;
                 }
-                _ = wait_for_new_images(&galleries), if is_local => {
+                _ = wait_for_new_images(&galleries), if runs.new_images => {
                     // More of the same upload may follow.
                     tokio::time::sleep(NEW_IMAGES_DELAY).await;
                     analyze_new_images(&analyzer, &galleries).await;
                 }
-                _ = tokio::time::sleep_until(next_run) => {
+                _ = tokio::time::sleep_until(next_run), if runs.all_images.is_some() => {
                     info!("Running background image analysis");
-                    if let Err(e) = run_analysis_batch(&analyzer, &galleries, batch_size).await {
-                        error!("Background analysis error: {}", e);
-                    }
+                    run_analysis_batch(&analyzer, &galleries, batch_size).await;
                     next_run = tokio::time::Instant::now();
                     // Otherwise it made way for new images and goes on after them.
                     if !has_new_images(&galleries) {
@@ -72,6 +69,23 @@ pub fn start_background_analysis(
             }
         }
     });
+}
+
+/// Try until it works, and wait longer each time: the model is a large download.
+async fn until_ready<F, E>(prepare: impl Fn() -> F)
+where
+    F: Future<Output = Result<(), E>>,
+    E: std::fmt::Display,
+{
+    let mut wait = std::time::Duration::from_secs(60);
+    while let Err(e) = prepare().await {
+        error!(
+            "The image analysis is not ready, trying again in {} minutes: {e}",
+            wait.as_secs() / 60
+        );
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(std::time::Duration::from_secs(24 * 60 * 60));
+    }
 }
 
 const NEW_IMAGES_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
@@ -93,10 +107,6 @@ async fn analyze_new_images(
     analyzer: &ImageAnalyzer,
     galleries: &std::collections::HashMap<String, Arc<Gallery>>,
 ) {
-    if let Err(e) = analyzer.prepare().await {
-        error!("The image analysis is not ready: {}", e);
-        return;
-    }
     for (gallery_name, gallery) in galleries {
         let mut images = Vec::new();
         for path in gallery.new_images.take() {
@@ -116,8 +126,7 @@ async fn run_analysis_batch(
     analyzer: &ImageAnalyzer,
     galleries: &std::collections::HashMap<String, Arc<Gallery>>,
     batch_size: usize,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    analyzer.prepare().await?;
+) {
     let mut total_analyzed = 0;
 
     for (gallery_name, gallery) in galleries.iter() {
@@ -157,8 +166,6 @@ async fn run_analysis_batch(
     } else {
         debug!("Background analysis: no images needed analysis");
     }
-
-    Ok(())
 }
 
 /// Analyze images in a single gallery that don't have AI metadata
@@ -497,6 +504,49 @@ pub(crate) mod tests {
         assert_eq!(metadata.ai_alt_text.as_deref(), Some("A wall"));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn waits_longer_after_each_failure() {
+        let start = tokio::time::Instant::now();
+        let tries = std::sync::Mutex::new(Vec::new());
+        until_ready(|| {
+            let mut tries = tries.lock().unwrap();
+            tries.push(start.elapsed().as_secs() / 60);
+            std::future::ready(if tries.len() < 5 { Err("no") } else { Ok(()) })
+        })
+        .await;
+        assert_eq!(*tries.lock().unwrap(), [0, 1, 3, 7, 15]);
+    }
+
+    #[tokio::test]
+    async fn uploads_and_copied_files_are_new_images() {
+        let source = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let save = |name: &str| {
+            image::RgbImage::new(4, 4)
+                .save(source.path().join(name))
+                .unwrap();
+        };
+        save("old.png");
+        let gallery = gallery(source.path(), cache.path(), ImageIndexingMode::UniqueId).await;
+        gallery.refresh_folder_cache().await.unwrap();
+        gallery.new_images.listen();
+
+        // What the upload handler does
+        save("upload.png");
+        gallery
+            .refresh_single_image_metadata("upload.png")
+            .await
+            .unwrap();
+        gallery.refresh_single_folder_cache("").await.unwrap();
+        assert_eq!(gallery.new_images.take(), ["upload.png"]);
+
+        save("copied.png");
+        gallery.refresh_folder_cache().await.unwrap();
+        assert_eq!(gallery.new_images.take(), ["copied.png"]);
+        gallery.refresh_single_folder_cache("").await.unwrap();
+        assert!(gallery.new_images.take().is_empty());
+    }
+
     #[tokio::test]
     async fn new_images_are_analyzed_first() {
         let analyzer = crate::image_analyzer::tests::test_tagger();
@@ -534,14 +584,14 @@ pub(crate) mod tests {
         .unwrap();
         gallery.refresh_folder_cache().await.unwrap();
         wait_for_new_images(&galleries).await;
-        run_analysis_batch(&analyzer, &galleries, 10).await.unwrap();
+        run_analysis_batch(&analyzer, &galleries, 10).await;
         assert!(!has_keywords("old.png").await);
         analyze_new_images(&analyzer, &galleries).await;
         assert!(has_keywords("new.png").await);
         for name in ["old.png", "unheard.png", "hidden.png"] {
             assert!(!has_keywords(name).await, "{name}");
         }
-        run_analysis_batch(&analyzer, &galleries, 10).await.unwrap();
+        run_analysis_batch(&analyzer, &galleries, 10).await;
         assert!(has_keywords("old.png").await && has_keywords("unheard.png").await);
     }
 

@@ -24,6 +24,7 @@ pub mod site;
 pub mod sitemap;
 pub mod startup_checks;
 pub mod static_files;
+pub mod tag_server;
 pub mod template_system;
 pub mod templating;
 pub mod theme;

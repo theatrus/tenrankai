@@ -573,23 +573,25 @@ impl Gallery {
             (count, size)
         };
 
-        // Insert updated folder cache entry
-        self.folder_cache
-            .insert(
-                folder_path.to_string(),
-                super::CachedFolderMetadata {
-                    metadata,
-                    metadata_last_modified,
-                    subdirectories: classified.subdirectories,
-                    images: classified.images,
-                    recursive_image_count,
-                    direct_size,
-                    recursive_size,
-                    preview_items,
-                    image_groups,
-                },
-            )
-            .await;
+        let updated = HashMap::from([(
+            folder_path.to_string(),
+            super::CachedFolderMetadata {
+                metadata,
+                metadata_last_modified,
+                subdirectories: classified.subdirectories,
+                images: classified.images,
+                recursive_image_count,
+                direct_size,
+                recursive_size,
+                preview_items,
+                image_groups,
+            },
+        )]);
+        let new_images = self.images_not_cached_yet(&updated).await;
+        for (path, folder) in updated {
+            self.folder_cache.insert(path, folder).await;
+        }
+        self.new_images.add(new_images);
 
         self.set_folder_hide_faces(self.folder_cache.read_all().await.iter());
 

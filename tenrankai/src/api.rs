@@ -1585,7 +1585,7 @@ pub async fn analyze_image_handler(
         Some(analyzer) => analyzer.clone(),
         None => {
             let mut response = ApiResponse::BadRequest.with_message(
-                "Image analysis is not configured. Add an [image_tagger] or [openai] section to config.toml.",
+                "Image analysis is not configured. Add an [image_tagger], [image_analysis] or [openai] section to config.toml.",
             );
             response.headers_mut().extend(no_cache_headers());
             return response;
@@ -1830,7 +1830,7 @@ pub async fn analyze_folder_handler(
         Some(analyzer) => analyzer.clone(),
         None => {
             let mut response = ApiResponse::BadRequest.with_message(
-                "Image analysis is not configured. Add an [image_tagger] or [openai] section to config.toml.",
+                "Image analysis is not configured. Add an [image_tagger], [image_analysis] or [openai] section to config.toml.",
             );
             response.headers_mut().extend(no_cache_headers());
             return response;

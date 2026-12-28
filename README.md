@@ -529,8 +529,36 @@ cargo run -- clear-analysis -g main       # Clear stored AI analysis data
 Images that have keywords already keep them. `analyze-images --force` replaces
 them, but keeps the alt-text if the model gives none.
 
-To use another server that speaks the same API, set `api_url` in that section.
-`api_key` is still required, but can be any text if the server doesn't check it.
+##### Tag Images on Another Machine
+
+If the server with your gallery doesn't have the memory, the tagger can run as
+its own program, there or on another machine. It needs no gallery, users or
+storage, and keeps nothing. Its `config.toml` needs only this:
+
+```toml
+[image_tagger]
+api_key = "a long random text"
+```
+
+```bash
+tenrankai tag-server --listen 0.0.0.0:8080
+```
+
+The gallery's `config.toml` has this section, and no `[image_tagger]`:
+
+```toml
+[image_analysis]
+api_url = "http://tagger.example.net:8080/v1/responses"
+api_key = "a long random text"
+```
+
+This analyzes all images, and new ones first, as `[image_tagger]` does. To leave
+that out, set `enable_background_analysis` or `analyze_new_images` to `false`.
+Any other server that speaks OpenAI's Responses API works too, with its `model`.
+If it costs money, note that new images have no limit.
+
+The tag server speaks plain HTTP. Put it behind a VPN or an HTTPS proxy if the
+images cross a network you don't trust. `GET /healthz` answers without the key.
 
 #### Site Administrators
 

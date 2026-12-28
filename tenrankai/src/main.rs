@@ -16,6 +16,7 @@ use tenrankai::{
     image_analyzer::ImageAnalyzer,
     openai, posts,
     site::{SiteBuilder, SiteManager},
+    tag_server,
     user_storage::{User, create_user_storage},
 };
 use tenrankai_config_storage::{ConfigStorageUrl, create_config_storage};
@@ -79,7 +80,8 @@ enum Commands {
     #[command(subcommand)]
     Astro(AstroCommands),
 
-    /// Find keywords for images with [image_tagger], or keywords and alt-text with [openai]
+    /// Find keywords for images with [image_tagger] or [image_analysis], or keywords and
+    /// alt-text with [openai]
     AnalyzeImages {
         /// Gallery name to analyze
         #[arg(short, long)]
@@ -104,6 +106,14 @@ enum Commands {
         /// Dry run - show what would be analyzed without making API calls
         #[arg(long)]
         dry_run: bool,
+    },
+
+    /// Tag images for galleries on other servers, and do nothing else. Needs only
+    /// an [image_tagger] section with an api_key in the config file.
+    TagServer {
+        /// Address and port to listen on
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        listen: SocketAddr,
     },
 
     /// Clear AI analysis data from images
@@ -383,7 +393,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
     // Load config to get default log level, but allow CLI to override
-    let mut config = if cli.config.exists() {
+    let tags_only = matches!(cli.command, Commands::TagServer { .. });
+    let mut config = if cli.config.exists() && !tags_only {
         let config_content = std::fs::read_to_string(&cli.config)?;
 
         // Parse config - MultiSiteConfig handles legacy and modern formats
@@ -464,6 +475,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 config, site, gallery, folder, dry_run,
             )
             .await
+        }
+        Commands::TagServer { listen } => {
+            let config = tag_server::read_config(&cli.config).map_err(|e| e.to_string())?;
+            tag_server::serve(config, listen, shutdown_signal(None))
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(())
         }
         Commands::Config(config_cmd) => handle_config_command(config_cmd, config).await,
         Commands::Admin(admin_cmd) => handle_admin_command(admin_cmd, config).await,

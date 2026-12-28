@@ -19,6 +19,9 @@ pub struct Config {
     /// Keywords from a model that runs in the server
     #[serde(default)]
     pub image_tagger: Option<crate::image_analyzer::ImageTaggerConfig>,
+    /// Image analysis on a server of one's own
+    #[serde(default)]
+    pub image_analysis: Option<crate::image_analyzer::ImageAnalysisConfig>,
     #[serde(default)]
     pub cache_queue: Option<CacheQueueConfig>,
     /// Plate-solving data files (seiza star tiles and object catalog).
