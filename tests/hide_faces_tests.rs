@@ -406,3 +406,40 @@ async fn hiding_faces_in_a_folder_later_covers_files_made_before() {
         assert!(!is_hidden(&image_of(&shown_again.get(url).await)));
     }
 }
+
+#[tokio::test]
+async fn animated_images_move_only_where_faces_are_shown() {
+    use image::codecs::webp::WebPDecoder;
+    use image::{Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+
+    for (hide_faces, animated) in [(None, true), (Some(HideFaces::default()), false)] {
+        let directory = TempDir::new().unwrap();
+        let photos = directory.path().join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        let file = std::fs::File::create(photos.join("moving.gif")).unwrap();
+        let frame = |color| Frame::new(RgbaImage::from_pixel(80, 60, Rgba(color)));
+        GifEncoder::new(file)
+            .encode_frames([frame([255, 0, 0, 255]), frame([0, 0, 255, 255])])
+            .unwrap();
+        let server = server(&directory, hide_faces).await;
+
+        for (size, moves) in [
+            ("thumbnail", false),
+            ("gallery@2x", false),
+            ("medium", animated),
+            ("medium@2x", animated),
+            ("large", animated),
+        ] {
+            let response = server
+                .get(&format!("/gallery/image/moving.gif?size={size}"))
+                .add_header(header::ACCEPT, HeaderValue::from_static("image/webp,*/*"))
+                .await;
+            assert_eq!(response.status_code(), StatusCode::OK, "{size}");
+            let data = std::io::Cursor::new(response.as_bytes());
+            let decoder = WebPDecoder::new(data).unwrap();
+            assert_eq!(decoder.has_animation(), moves, "{size}, {animated}");
+        }
+        let jpeg = server.get("/gallery/image/moving.gif?size=medium").await;
+        assert_eq!(image_of(&jpeg).dimensions(), (80, 60));
+    }
+}

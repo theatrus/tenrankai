@@ -54,6 +54,22 @@ describe('MasonryGrid', () => {
     expect(links[0]).toHaveAttribute('href', '/gallery/main/detail/img1.jpg');
   });
 
+  it('shows how long animated images take', () => {
+    const images = [
+      createGalleryImage({ path: 'moving.gif', animation_seconds: 6.2 }),
+      createGalleryImage({ path: 'short.gif', animation_seconds: 0.3 }),
+      createGalleryImage({ path: 'still.gif' }),
+    ];
+
+    render(<MasonryGrid images={images} galleryUrl="/gallery/main" />);
+
+    const badges = [...document.querySelectorAll('.video-badge')].map(badge => [
+      badge.closest('.image-item')?.getAttribute('data-id'),
+      badge.textContent,
+    ]);
+    expect(badges).toEqual([['moving.gif', '▶ 0:06'], ['short.gif', '▶ 0:01']]);
+  });
+
   it('renders image containers with aria-label', () => {
     const images = [createGalleryImage({ path: 'sunset.jpg', name: 'sunset.jpg' })];
 

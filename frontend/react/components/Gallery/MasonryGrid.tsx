@@ -13,6 +13,7 @@ export interface GalleryImage {
   gallery_url?: string;
   dimensions?: [number, number];
   is_new?: boolean;
+  animation_seconds?: number;
   is_directory?: boolean;
   folder_item_count?: number;
   capture_date?: string;
@@ -185,6 +186,11 @@ export const MasonryGrid: React.FC<MasonryGridProps> = ({
     <span className={`video-badge video-${image.video?.state || 'pending'}`}>
       <span aria-hidden="true">▶</span>{' '}
       {image.video?.state === 'failed' ? 'Unavailable' : image.video?.state !== 'ready' ? 'Preparing…' : formatVideoDuration(image.video.duration_seconds) || 'Video'}
+    </span>
+  ) : image.animation_seconds ? (
+    <span className="video-badge">
+      <span aria-hidden="true">▶</span>{' '}
+      {formatVideoDuration(Math.max(1, image.animation_seconds))}
     </span>
   ) : null;
 

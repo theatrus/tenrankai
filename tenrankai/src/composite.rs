@@ -113,6 +113,7 @@ mod tests {
             dimensions: Some((800, 600)),
             capture_date: None,
             is_new: false,
+            animation_seconds: None,
             user_metadata: None,
         }
     }
