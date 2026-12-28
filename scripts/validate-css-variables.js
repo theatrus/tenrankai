@@ -4,7 +4,7 @@
  * CSS Custom Property Validator
  *
  * Validates that all CSS custom properties (variables) used in var()
- * are defined somewhere in the CSS files.
+ * in the CSS files and the React components are defined in the CSS files.
  */
 
 import fs from 'fs';
@@ -14,17 +14,18 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const staticDir = path.join(__dirname, '..', 'static');
+const reactDir = path.join(__dirname, '..', 'frontend', 'react');
 
-// Collect all CSS files
-function findCssFiles(dir) {
+// Collect all files with one of the extensions
+function findFiles(dir, extensions) {
   const files = [];
   const entries = fs.readdirSync(dir, { withFileTypes: true });
 
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory() && entry.name !== 'dist') {
-      files.push(...findCssFiles(fullPath));
-    } else if (entry.isFile() && entry.name.endsWith('.css')) {
+      files.push(...findFiles(fullPath, extensions));
+    } else if (entry.isFile() && extensions.includes(path.extname(entry.name))) {
       files.push(fullPath);
     }
   }
@@ -81,25 +82,28 @@ function extractUsages(content, filePath) {
 
 // Main validation function
 function validateCssVariables() {
-  const cssFiles = findCssFiles(staticDir);
+  const cssFiles = findFiles(staticDir, ['.css']);
+  const reactFiles = findFiles(reactDir, ['.ts', '.tsx']);
 
   if (cssFiles.length === 0) {
     console.log('No CSS files found in', staticDir);
     return true;
   }
 
-  console.log(`Validating CSS variables in ${cssFiles.length} files...\n`);
+  console.log(`Validating CSS variables in ${cssFiles.length + reactFiles.length} files...\n`);
 
   // Collect all definitions and usages
   const allDefinitions = new Set();
   const allUsages = [];
 
-  for (const file of cssFiles) {
+  for (const file of [...cssFiles, ...reactFiles]) {
     const content = fs.readFileSync(file, 'utf-8');
     const relativePath = path.relative(path.join(__dirname, '..'), file);
 
-    const definitions = extractDefinitions(content);
-    definitions.forEach(d => allDefinitions.add(d));
+    if (file.endsWith('.css')) {
+      const definitions = extractDefinitions(content);
+      definitions.forEach(d => allDefinitions.add(d));
+    }
 
     const usages = extractUsages(content, relativePath);
     allUsages.push(...usages);
