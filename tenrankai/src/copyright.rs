@@ -12,19 +12,12 @@ pub use tenrankai_image::CopyrightConfig;
 pub fn add_copyright_notice(
     image: &DynamicImage,
     config: &CopyrightConfig,
-    font_path: &std::path::Path,
 ) -> Result<DynamicImage, Box<dyn Error>> {
     // Get current year
     let current_year = chrono::Local::now().year();
     let copyright_text = format!("© {} {}", current_year, config.copyright_holder);
 
-    tenrankai_image::add_copyright_notice(
-        image,
-        &copyright_text,
-        config.font_size,
-        config.padding,
-        font_path,
-    )
+    tenrankai_image::add_copyright_notice(image, &copyright_text, config.font_size, config.padding)
 }
 
 #[cfg(test)]
@@ -42,13 +35,6 @@ mod tests {
 
     #[test]
     fn test_add_copyright_notice() {
-        // Skip test if font file doesn't exist
-        let font_path = std::path::Path::new("static/DejaVuSans.ttf");
-        if !font_path.exists() {
-            // Can't test without font file
-            return;
-        }
-
         // Create a test image
         let img =
             DynamicImage::ImageRgba8(RgbaImage::from_pixel(200, 200, Rgba([128, 128, 128, 255])));
@@ -59,7 +45,7 @@ mod tests {
             padding: 5,
         };
 
-        let result = add_copyright_notice(&img, &config, font_path);
+        let result = add_copyright_notice(&img, &config);
         assert!(result.is_ok());
 
         let output_img = result.unwrap();

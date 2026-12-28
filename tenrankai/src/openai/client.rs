@@ -6,9 +6,7 @@ use super::{
         OutputContent,
     },
 };
-use base64::{Engine as _, engine::general_purpose};
 use chrono::Utc;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -36,96 +34,6 @@ impl OpenAIClient {
             config,
             http_client,
             last_request_time: Arc::new(Mutex::new(None)),
-        })
-    }
-
-    /// Analyze an image and return keywords and alt-text
-    pub async fn analyze_image(
-        &self,
-        image_path: &Path,
-    ) -> Result<ImageAnalysisResult, OpenAIError> {
-        // Read and encode the image
-        let image_data = tokio::fs::read(image_path)
-            .await
-            .map_err(|e| OpenAIError::ImageNotFound(format!("{}: {}", image_path.display(), e)))?;
-
-        let base64_image = general_purpose::STANDARD.encode(&image_data);
-
-        // Apply rate limiting
-        self.wait_for_rate_limit().await;
-
-        // Build and send request
-        let request = OpenAIRequest::new_image_analysis(
-            &self.config.model,
-            &base64_image,
-            self.config.max_tokens,
-        );
-
-        debug!(
-            "Sending image analysis request for: {}",
-            image_path.display()
-        );
-
-        let response = self
-            .http_client
-            .post(&self.config.api_url)
-            .header("Authorization", format!("Bearer {}", self.config.api_key))
-            .header("Content-Type", "application/json")
-            .json(&request)
-            .send()
-            .await?;
-
-        // Update last request time
-        {
-            let mut last_time = self.last_request_time.lock().await;
-            *last_time = Some(Instant::now());
-        }
-
-        // Handle response
-        let status = response.status();
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            let retry_after = response
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(60);
-
-            return Err(OpenAIError::RateLimited {
-                retry_after_ms: retry_after * 1000,
-            });
-        }
-
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(OpenAIError::InvalidApiKey);
-        }
-
-        if !status.is_success() {
-            let error_text = response.text().await.unwrap_or_default();
-            return Err(OpenAIError::ApiError(format!(
-                "HTTP {}: {}",
-                status, error_text
-            )));
-        }
-
-        let api_response: OpenAIResponse = response
-            .json()
-            .await
-            .map_err(|e| OpenAIError::ResponseParseError(e.to_string()))?;
-
-        // Extract the analysis from the response
-        let analysis = self.parse_analysis_response(api_response)?;
-
-        info!(
-            "Analyzed image {}: {} keywords",
-            image_path.display(),
-            analysis.keywords.len()
-        );
-
-        Ok(ImageAnalysisResult {
-            keywords: analysis.keywords,
-            alt_text: analysis.alt_text,
-            analyzed_at: Utc::now(),
         })
     }
 

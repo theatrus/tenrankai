@@ -2,7 +2,7 @@ use crate::gallery::types::ImageSize as SizeVariant;
 use crate::gallery::{Gallery, GalleryError};
 use crate::storage::{DynStorage, storage_exists_sync, storage_write_sync};
 use bytes::Bytes;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::runtime::Handle;
 use tracing::{debug, info, warn};
@@ -481,7 +481,7 @@ struct Watermarks {
 impl Watermarks {
     fn apply(&self, image: &mut LoadedImage) -> Result<(), GalleryError> {
         if let Some(holder) = &self.copyright_holder {
-            image.apply_watermark(holder, Path::new("static/DejaVuSans.ttf"))?;
+            image.apply_watermark(holder)?;
         }
         // After the text watermark
         if let Some((watermark, config)) = &self.image {
