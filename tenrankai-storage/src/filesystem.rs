@@ -350,9 +350,8 @@ impl Storage for FilesystemStorage {
         file.seek(std::io::SeekFrom::Start(offset)).await?;
 
         // Read up to length bytes
-        let mut buffer = vec![0u8; length as usize];
-        let bytes_read = file.read(&mut buffer).await?;
-        buffer.truncate(bytes_read);
+        let mut buffer = Vec::new();
+        file.take(length).read_to_end(&mut buffer).await?;
 
         Ok(Bytes::from(buffer))
     }

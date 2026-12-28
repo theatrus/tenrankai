@@ -141,6 +141,10 @@ name = "hide_faces_tests"
 path = "../tests/hide_faces_tests.rs"
 
 [[test]]
+name = "raw_preview_tests"
+path = "../tests/raw_preview_tests.rs"
+
+[[test]]
 name = "posts_integration"
 path = "../tests/posts_integration.rs"
 

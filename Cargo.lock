@@ -6314,6 +6314,7 @@ dependencies = [
  "libavif-sys",
  "libheif-rs",
  "libwebp-sys 0.14.5",
+ "moxcms",
  "quick-xml 0.43.0",
  "rgb",
  "roxmltree",

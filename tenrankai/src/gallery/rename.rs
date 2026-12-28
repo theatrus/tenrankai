@@ -134,7 +134,8 @@ impl Gallery {
         let new_name = new_name.trim();
         let filename = file_name(path);
         let is_video = tenrankai_video::is_video_path(filename);
-        if !self.is_media(filename) || path.split('/').any(|part| part.is_empty() || part == "..") {
+        let shown = self.is_media(filename) || self.shows_raw(path).await;
+        if !shown || path.split('/').any(|part| part.is_empty() || part == "..") {
             return Err(refused(format!("{path} isn't an image")));
         }
         check_new_name(new_name, is_video)?;

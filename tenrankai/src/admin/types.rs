@@ -390,6 +390,7 @@ pub struct SiteGalleryInfo {
     pub allow_video_embedding: bool,
     pub find_duplicates: bool,
     pub search: bool,
+    pub show_raw: bool,
     pub video: Option<tenrankai_video::VideoSettings>,
     pub name: String,
     pub url_prefix: String,
@@ -421,6 +422,8 @@ pub struct CreateGalleryRequest {
     pub find_duplicates: Option<bool>,
     #[serde(default)]
     pub search: Option<bool>,
+    #[serde(default)]
+    pub show_raw: Option<bool>,
     #[serde(default)]
     pub video: Option<tenrankai_video::VideoSettings>,
     #[serde(default)]

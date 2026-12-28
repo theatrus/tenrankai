@@ -791,6 +791,7 @@ pub async fn image_handler_for_named(
     // The folder also has sidecars, `_folder.md` and RAW files
     if !super::grouping::is_image_extension(resolved_path.rsplit('.').next().unwrap_or(""))
         && !tenrankai_video::is_video_path(&resolved_path)
+        && !gallery.shows_raw(&resolved_path).await
     {
         return ApiResponse::NotFound.into_response();
     }
@@ -876,7 +877,13 @@ pub async fn image_handler_for_named(
         }
     } else {
         // No size parameter means full-size original image
-        if !user_permissions.permissions.can_download_original {
+        let permissions = &user_permissions.permissions;
+        let allowed = if super::raw_preview::is_raw(&resolved_path) {
+            permissions.can_download_raw
+        } else {
+            permissions.can_download_original
+        };
+        if !allowed {
             tracing::warn!(path = %path, "Full-size image request denied - no permission");
             return (
                 StatusCode::FORBIDDEN,
@@ -1085,6 +1092,8 @@ pub async fn download_folder_handler(
             return;
         }
         let can_see_hidden = permissions.permissions.can_see_hidden;
+        let can_download_raw = permissions.permissions.can_download_raw;
+        let first_new = images.len();
         if let Some(cached) = gallery.get_cached_folder_data(folder_path).await {
             // Use the gallery's sorted listing for display names
             let sorted_items = gallery
@@ -1171,6 +1180,14 @@ pub async fn download_folder_handler(
                         images.push((image_path.clone(), display_name, capture_date));
                     }
                 }
+            }
+
+            if !can_download_raw {
+                let mut position = 0;
+                images.retain(|(path, _, _)| {
+                    position += 1;
+                    position <= first_new || !super::raw_preview::is_raw(path)
+                });
             }
 
             // Do not retain a parent cache read lock across recursive reads:

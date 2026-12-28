@@ -19,6 +19,7 @@ imageproc.workspace = true
 flate2.workspace = true
 rgb.workspace = true
 roxmltree = "0.21"
+moxcms = "0.8"
 ultrahdr-core = "0.4.1"
 ultrahdr-rs = "0.3.5"
 

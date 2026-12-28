@@ -926,7 +926,11 @@ fn object_prominence(
 fn detect_in_bytes(bytes: &[u8], path: &str) -> Option<(Vec<seiza::DetectedStar>, (u32, u32))> {
     // AVIF needs the custom reader (the image crate cannot decode it)
     #[cfg(feature = "avif")]
-    let decoded = if tenrankai_image::is_avif_format(bytes) {
+    let decoded = if crate::gallery::raw_preview::is_raw(path) {
+        crate::gallery::raw_preview::load_from_bytes(bytes, path)
+            .map(|loaded| loaded.image)
+            .map_err(|e| format!("{e}"))
+    } else if tenrankai_image::is_avif_format(bytes) {
         crate::gallery::image_processing::formats::avif::read_avif_info_from_bytes(bytes)
             .map(|(image, _)| image)
             .map_err(|e| format!("{e}"))

@@ -484,6 +484,7 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
       name: gallerySettings.name,
       allow_video_embedding: gallerySettings.allow_video_embedding ?? true,
       find_duplicates: gallerySettings.find_duplicates ?? false,
+      show_raw: gallerySettings.show_raw ?? false,
       hide_faces: gallerySettings.hide_faces ?? null,
       search: gallerySettings.search ?? false,
       enable_video: !!gallerySettings.video,
@@ -775,6 +776,20 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
             </label>
             <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
               Generate tile-based deep zoom for high-resolution image viewing
+            </small>
+          </div>
+
+          <div className="form-group" style={{ marginTop: '1rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={gallerySettings.show_raw ?? false}
+                onChange={(e) => updateGallerySettings({ show_raw: e.target.checked })}
+              />
+              <strong>Show RAW files without an image</strong>
+            </label>
+            <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
+              Shows ARW, CR2, CRW and DNG files with the preview inside them, to everyone who may view the folder.
             </small>
           </div>
 

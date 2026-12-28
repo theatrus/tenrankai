@@ -246,12 +246,13 @@ pub async fn invalidate_folder(
     );
 
     // List all files recursively in the source folder (paths are relative to the folder)
-    let image_paths: Vec<String> = gallery
-        .source_storage()
-        .list_recursive(folder_path)
-        .await?
+    let entries = gallery.source_storage().list_recursive(folder_path).await?;
+    let shown_raws = gallery.shown_raws(entries.iter().map(|entry| entry.path.as_str()));
+    let image_paths: Vec<String> = entries
         .into_iter()
-        .filter(|entry| !entry.is_dir && gallery.is_media(&entry.path))
+        .filter(|entry| {
+            !entry.is_dir && (gallery.is_media(&entry.path) || shown_raws.contains(&entry.path))
+        })
         .map(|entry| {
             if folder_path.is_empty() {
                 entry.path

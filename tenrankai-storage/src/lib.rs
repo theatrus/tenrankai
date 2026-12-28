@@ -624,6 +624,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reads_large_ranges_completely() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = FilesystemStorage::new(directory.path());
+        let data: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+        storage
+            .write("large", Bytes::from(data.clone()))
+            .await
+            .unwrap();
+        let range = storage.read_range("large", 10, 4_500_000).await.unwrap();
+        assert!(range == data[10..4_500_010]);
+        let end = storage.read_range("large", 4_999_990, 100).await.unwrap();
+        assert_eq!(end, data[4_999_990..]);
+    }
+
+    #[tokio::test]
     async fn test_filesystem_storage_nested_paths() {
         let temp_dir = TempDir::new().unwrap();
         let storage = FilesystemStorage::new(temp_dir.path());

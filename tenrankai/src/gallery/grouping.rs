@@ -1,5 +1,5 @@
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::SystemTime;
 
@@ -9,6 +9,9 @@ use super::types::{ImageGroup, ImageVersion, RawFileInfo};
 pub const RAW_EXTENSIONS: &[&str] = &[
     "dng", "arw", "crw", "cr2", "cr3", "nef", "orf", "rw2", "pef", "raf", "srw", "raw",
 ];
+
+/// RAW formats whose preview can stand in for a missing image
+const PREVIEW_EXTENSIONS: &[&str] = &["arw", "cr2", "crw", "dng"];
 
 /// Displayable image extensions (lowercase)
 pub const IMAGE_EXTENSIONS: &[&str] = &[
@@ -189,6 +192,45 @@ impl FileEntry {
     }
 }
 
+/// The RAW files that have no image with the same name in their folder, nor
+/// among its old versions. Only one for each name.
+pub(crate) fn raws_without_image<'a>(paths: impl Iterator<Item = &'a str>) -> HashSet<String> {
+    let mut with_image = HashSet::new();
+    let mut raws: HashMap<(String, String), FileEntry> = HashMap::new();
+    // A DNG made from another RAW file often has only a small preview
+    let order = |file: &FileEntry| {
+        (
+            file.extension == "dng",
+            std::cmp::Reverse(file.version_number),
+            file.path.clone(),
+        )
+    };
+    for path in paths {
+        let Some(file) = FileEntry::from_path(path, None, 0) else {
+            continue;
+        };
+        if file.filename.starts_with('.') {
+            continue;
+        }
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let name = (listed_folder(folder), file.base_name.clone());
+        if file.is_image {
+            with_image.insert(name);
+        } else if PREVIEW_EXTENSIONS.contains(&file.extension.as_str())
+            && !path_contains_hidden_folder(folder)
+            && raws
+                .get(&name)
+                .is_none_or(|other| order(&file) < order(other))
+        {
+            raws.insert(name, file);
+        }
+    }
+    raws.into_iter()
+        .filter(|(name, _)| !with_image.contains(name))
+        .map(|(_, file)| file.path)
+        .collect()
+}
+
 /// Comparison key for determining primary image
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct PrimaryKey {
@@ -211,10 +253,12 @@ impl PrimaryKey {
 ///
 /// # Arguments
 /// * `entries` - Iterator of (path, modification_date, file_size) tuples
+/// * `shown_raws` - RAW files to show as images
 /// * `url_builder` - Function to build URL identifiers from paths
 /// * `thumbnail_builder` - Function to build thumbnail URLs from URL identifiers
 pub(crate) fn group_files<'a, I, F, T>(
     entries: I,
+    shown_raws: &HashSet<String>,
     url_builder: F,
     thumbnail_builder: T,
 ) -> Vec<ImageGroup>
@@ -226,6 +270,10 @@ where
     // Parse all entries into FileEntry structs
     let file_entries: Vec<FileEntry> = entries
         .filter_map(|(path, mod_date, size)| FileEntry::from_path(path, mod_date, size))
+        .map(|entry| FileEntry {
+            is_image: entry.is_image || shown_raws.contains(&entry.path),
+            ..entry
+        })
         .collect();
 
     // Group by base name (within the same parent folder context)
@@ -242,7 +290,8 @@ where
     let mut result = Vec::new();
     for (base_name, entries) in groups {
         // Separate images and RAW files
-        let (images, raws): (Vec<_>, Vec<_>) = entries.iter().cloned().partition(|e| e.is_image);
+        let raws: Vec<_> = entries.iter().filter(|e| e.is_raw).cloned().collect();
+        let images: Vec<_> = entries.into_iter().filter(|e| e.is_image).collect();
 
         if images.is_empty() {
             // No displayable images, skip this group
@@ -402,6 +451,7 @@ mod tests {
 
         let groups = group_files(
             entries.iter().map(|(p, m, s)| (*p, *m, *s)),
+            &HashSet::new(),
             |p| p.to_string(),
             |u| format!("{}/thumbnail", u),
         );
@@ -423,6 +473,7 @@ mod tests {
 
         let groups = group_files(
             entries.iter().map(|(p, m, s)| (*p, *m, *s)),
+            &HashSet::new(),
             |p| p.to_string(),
             |u| format!("{}/thumbnail", u),
         );
@@ -448,6 +499,7 @@ mod tests {
 
         let groups = group_files(
             entries.iter().map(|(p, m, s)| (*p, *m, *s)),
+            &HashSet::new(),
             |p| p.to_string(),
             |u| format!("{}/thumbnail", u),
         );
@@ -457,5 +509,39 @@ mod tests {
         assert_eq!(groups[0].primary_path, "photos/__versions/IMG_0001.jpg");
         assert_eq!(groups[0].versions.len(), 1);
         assert_eq!(groups[0].versions[0].path, "photos/IMG_0001.jpg");
+    }
+
+    #[test]
+    fn shows_only_raws_without_an_image() {
+        let paths = [
+            "a/both.CR2",
+            "a/both.jpg",
+            "a/alone.CR2",
+            "a/two.dng",
+            "a/two.ARW",
+            "a/edited.arw",
+            "a/__versions/edited_v1.jpg",
+            "a/__versions/old_v1.arw",
+            "a/._alone.CR2",
+            "a/unknown.nef",
+            "b/both.crw",
+        ];
+        let mut shown: Vec<_> = raws_without_image(paths.into_iter()).into_iter().collect();
+        shown.sort();
+        assert_eq!(shown, ["a/alone.CR2", "a/two.ARW", "b/both.crw"]);
+    }
+
+    #[test]
+    fn a_shown_raw_is_an_image_with_a_raw_file() {
+        let shown = HashSet::from(["photo.arw".to_string()]);
+        let groups = group_files(
+            [("photo.arw", None, 5), ("photo.dng", None, 7)].into_iter(),
+            &shown,
+            |p| p.to_string(),
+            |u| u.to_string(),
+        );
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].primary_path, "photo.arw");
+        assert_eq!(groups[0].raw_files.len(), 2);
     }
 }

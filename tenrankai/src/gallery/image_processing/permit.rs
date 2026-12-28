@@ -13,6 +13,8 @@ fn peak_bytes(path: &str, pixels: u64) -> u64 {
     let extension = grouping::get_extension(path).map(str::to_lowercase);
     let bytes_per_pixel = match extension.as_deref() {
         Some("jpg" | "jpeg" | "webp" | "gif") => 7,
+        // Shown with the JPEG inside it
+        Some(extension) if grouping::is_raw_extension(extension) => 7,
         Some("avif") => 64,
         _ => 14,
     };

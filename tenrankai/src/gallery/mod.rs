@@ -13,6 +13,7 @@ mod indexing;
 mod metadata;
 pub mod metadata_sources;
 pub mod path_utils;
+pub(crate) mod raw_preview;
 pub(crate) mod rename;
 mod task_deduplicator;
 mod types;
