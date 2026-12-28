@@ -23,7 +23,7 @@ fn peak_bytes(path: &str, pixels: u64) -> u64 {
 
 /// Held while an image is processed
 pub(crate) struct ImagePermit {
-    _memory: OwnedSemaphorePermit,
+    _memory: super::Reservation,
     _pool: OwnedSemaphorePermit,
 }
 
@@ -87,6 +87,24 @@ mod tests {
         gallery
     }
 
+    #[tokio::test]
+    async fn photos_do_not_overtake_a_very_large_image_in_line() {
+        let directory = tempfile::tempdir().unwrap();
+        let gallery = Arc::new(gallery(directory.path(), 1_000_000_000).await);
+        let photos = [
+            permit(&gallery, "photo.jpg").await.unwrap(),
+            permit(&gallery, "photo.jpg").await.unwrap(),
+        ];
+        let panorama = tokio::spawn({
+            let gallery = gallery.clone();
+            async move { gallery.image_permit("panorama.jpg").await.map(drop) }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(permit(&gallery, "photo.jpg").await.is_none());
+        drop(photos);
+        panorama.await.unwrap().unwrap();
+    }
+
     async fn permit(gallery: &Gallery, path: &str) -> Option<ImagePermit> {
         tokio::time::timeout(Duration::from_millis(50), gallery.image_permit(path))
             .await
@@ -102,42 +120,38 @@ mod tests {
         // Same size, but the AVIF needs far more memory
         let avif = permit(&gallery, "hdr.avif").await.unwrap();
         assert!(permit(&gallery, "hdr.avif").await.is_none());
-        let photo = permit(&gallery, "photo.jpg").await.unwrap();
+        let photos = [
+            permit(&gallery, "photo.jpg").await.unwrap(),
+            permit(&gallery, "photo.jpg").await.unwrap(),
+        ];
         assert!(permit(&gallery, "photo.jpg").await.is_none());
-        assert_eq!(gallery.image_processing_semaphore.available_permits(), 6);
+        assert_eq!(gallery.image_processing_semaphore.available_permits(), 5);
 
         drop(avif);
         assert!(permit(&gallery, "unknown.jpg").await.is_some());
-        drop(photo);
+        drop(photos);
         assert!(permit(&gallery, "hdr.avif").await.is_some());
     }
 
     #[tokio::test]
-    async fn an_image_larger_than_the_budget_runs_alone() {
-        let directory = tempfile::tempdir().unwrap();
-        let gallery = gallery(directory.path(), 1_000_000_000).await;
-
-        let photo = permit(&gallery, "photo.jpg").await.unwrap();
-        assert!(permit(&gallery, "panorama.jpg").await.is_none());
-        drop(photo);
-        let panorama = permit(&gallery, "panorama.jpg").await.unwrap();
-        assert!(permit(&gallery, "photo.jpg").await.is_none());
-        drop(panorama);
-        assert!(permit(&gallery, "photo.jpg").await.is_some());
-    }
-
-    #[tokio::test]
-    async fn small_images_do_not_overtake_a_large_one_that_waits() {
+    async fn photos_get_through_while_very_large_images_wait() {
         let directory = tempfile::tempdir().unwrap();
         let gallery = Arc::new(gallery(directory.path(), 1_000_000_000).await);
-        let photo = permit(&gallery, "photo.jpg").await.unwrap();
-        let waiting = tokio::spawn({
+        let wait_for_panorama = || {
             let gallery = gallery.clone();
-            async move { gallery.image_permit("panorama.jpg").await.map(drop) }
-        });
+            tokio::spawn(async move { gallery.image_permit("panorama.jpg").await.unwrap() })
+        };
+
+        let panorama = permit(&gallery, "panorama.jpg").await.unwrap();
+        assert!(permit(&gallery, "photo.jpg").await.is_some());
+
+        let [second, third] = [wait_for_panorama(), wait_for_panorama()];
         tokio::time::sleep(Duration::from_millis(20)).await;
-        assert!(permit(&gallery, "photo.jpg").await.is_none());
-        drop(photo);
-        waiting.await.unwrap().unwrap();
+        assert!(permit(&gallery, "photo.jpg").await.is_some());
+        assert!(!second.is_finished() && !third.is_finished());
+
+        drop(panorama);
+        drop(second.await.unwrap());
+        drop(third.await.unwrap());
     }
 }

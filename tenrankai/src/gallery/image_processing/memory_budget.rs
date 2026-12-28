@@ -17,7 +17,16 @@ pub struct MemoryBudget {
     /// One permit for each MiB. Whoever waits longest is next, so that small
     /// images can't keep a large one waiting forever.
     free: Arc<Semaphore>,
+    /// For images that need more than half of the budget. They wait for each
+    /// other here and not in line for memory, where they would hold up others.
+    large: Arc<Semaphore>,
     total: u32,
+}
+
+/// Held while an image takes up memory
+pub(crate) struct Reservation {
+    _large: Option<OwnedSemaphorePermit>,
+    _memory: OwnedSemaphorePermit,
 }
 
 impl MemoryBudget {
@@ -25,6 +34,7 @@ impl MemoryBudget {
         let total = (bytes / MIB).clamp(1, (Semaphore::MAX_PERMITS as u64).min(u32::MAX.into()));
         Self {
             free: Arc::new(Semaphore::new(total as usize)),
+            large: Arc::new(Semaphore::new(1)),
             total: total as u32,
         }
     }
@@ -55,11 +65,18 @@ impl MemoryBudget {
             .clone()
     }
 
-    /// Wait until `bytes` are free. More than the whole budget waits until
-    /// nothing else is running.
-    pub(crate) async fn reserve(&self, bytes: u64) -> Result<OwnedSemaphorePermit, AcquireError> {
-        let wanted = bytes.div_ceil(MIB).min(self.total.into()) as u32;
-        self.free.clone().acquire_many_owned(wanted).await
+    /// Wait until `bytes` are free. No image gets more than three quarters of
+    /// the budget, so that small ones still have room next to a very large one.
+    pub(crate) async fn reserve(&self, bytes: u64) -> Result<Reservation, AcquireError> {
+        let most = (self.total - self.total / 4).into();
+        let wanted = bytes.div_ceil(MIB).min(most) as u32;
+        Ok(Reservation {
+            _large: match wanted > self.total / 2 {
+                true => Some(self.large.clone().acquire_owned().await?),
+                false => None,
+            },
+            _memory: self.free.clone().acquire_many_owned(wanted).await?,
+        })
     }
 }
 

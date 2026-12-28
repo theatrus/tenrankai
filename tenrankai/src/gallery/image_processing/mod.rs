@@ -7,6 +7,7 @@ mod serve;
 mod types;
 
 // Re-export public items
+use memory_budget::Reservation;
 pub use memory_budget::{DEFAULT_FRACTION, MemoryBudget};
 pub use types::{LoadedImage, OutputFormat};
 
