@@ -372,6 +372,7 @@ mod tests {
                     .unwrap()
                     .display()
                     .to_string()
+                    .replace('\\', "/")
             })
             .collect();
         files.sort();
