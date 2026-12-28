@@ -1880,11 +1880,127 @@ async fn test_search_finds_accents_and_stops_at_500_images() {
         let shown = html.matches(r#""media_kind":"image""#).count();
         assert_eq!(shown, 500, "{query}");
         assert_eq!(
-            html.contains("The first 500 of 501 images"),
+            html.contains("The first 500 of 501 matches."),
             note,
             "{query}"
         );
     }
+}
+
+#[tokio::test]
+async fn test_search_in_a_folder() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    config.galleries.as_mut().unwrap()[0].search = true;
+    let photos_dir =
+        std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+    create_tagged_images(
+        &photos_dir,
+        &[
+            ("boat.jpg", ""),
+            ("a & b/boat 1.jpg", ""),
+            ("a & b/deep/boat 2.jpg", ""),
+            ("a & b/deep/er/boat 3.jpg", ""),
+            ("a & b/deep/er/lone.jpg", ""),
+            ("a & bc/boat 4.jpg", ""),
+            ("private/boat 5.jpg", ""),
+            ("private/open/boat 6.jpg", ""),
+        ],
+    );
+    for (path, text) in [
+        ("a & b/_folder.md", "# Sea <b>".to_string()),
+        (
+            "private/_folder.md",
+            "+++\n[permissions]\npublic_role = \"none\"\n+++\n# Secret".to_string(),
+        ),
+        (
+            "private/open/_folder.md",
+            r#"+++
+[permissions]
+public_role = "viewer"
+
+[permissions.roles.viewer]
+name = "viewer"
+permissions = { can_view = true }
++++
+# Shelves
+"#
+            .to_string(),
+        ),
+    ] {
+        std::fs::write(photos_dir.join(path), text).unwrap();
+    }
+
+    let server = TestServer::new(create_app(config, None).await);
+    let search = async |query: &str, within: &str| {
+        let response = server
+            .get("/gallery/_search")
+            .add_query_param("q", query)
+            .add_query_param("in", within)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::OK);
+        // Windows checks out the templates with other line ends.
+        response.text().replace("\r\n", "\n")
+    };
+    let links = |html: &str| -> Vec<(String, String)> {
+        html.split(r#"<a href="/gallery/_search?q="#)
+            .skip(1)
+            .map(|link| {
+                let (url, rest) = link.split_once(r#"" class="filter-btn">"#).unwrap();
+                let (text, _) = rest.split_once("</span>").unwrap();
+                let text = text.replace(r#"<span class="filter-count">"#, "");
+                (url.to_string(), text)
+            })
+            .collect()
+    };
+    let link = |url: &str, text: &str| (url.to_string(), text.to_string());
+
+    let html = search("boat", "").await;
+    assert!(html.contains("6 matches\n") && !html.contains("in this folder"));
+    assert!(!html.contains(r#"name="in""#));
+    assert_eq!(
+        links(&html),
+        [
+            link("boat&amp;in=a%20%26%20b", "Sea &lt;b&gt; 3"),
+            link("boat&amp;in=a%20%26%20bc", "a &amp; bc 1"),
+            link("boat&amp;in=private%2Fopen", "Shelves 1"),
+        ]
+    );
+
+    let html = search("boat", "a & b").await;
+    assert!(html.contains("3 matches in this folder"));
+    assert!(html.contains(r#"name="in" value="a &amp; b""#));
+    assert!(html.contains(r#"<a href="/gallery/a & b" class="nav-link">Sea &lt;b&gt;</a>"#));
+    assert!(!html.contains("boat 4") && !html.contains("Sea <b>"));
+    assert_eq!(
+        links(&html),
+        [
+            link("boat", "Whole gallery 6"),
+            link("boat&amp;in=a%20%26%20b%2Fdeep", "deep 2"),
+        ]
+    );
+
+    // All in one folder, where there is nothing more to choose
+    let html = search("lone", "").await;
+    assert!(html.contains("1 match\n"));
+    assert_eq!(links(&html), []);
+
+    let html = search("lone", "a & bc").await;
+    assert!(html.contains("Nothing found."));
+    assert_eq!(links(&html), [link("lone", "Whole gallery 1")]);
+
+    // A folder that the visitor can't view is like one that doesn't exist.
+    for within in ["private", "nowhere"] {
+        let html = search("boat", within).await;
+        assert!(html.contains("6 matches\n"), "{within}");
+        assert!(!html.contains(r#"name="in""#), "{within}");
+        assert!(!html.contains("Secret"), "{within}");
+    }
+
+    let html = server.get("/gallery/a%20%26%20b").await.text();
+    assert!(html.contains(r#"name="in" value="a &amp; b""#));
+    let html = server.get("/gallery").await.text();
+    assert!(!html.contains(r#"name="in""#));
 }
 
 #[tokio::test]

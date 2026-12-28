@@ -22,6 +22,80 @@ struct ViewableImage {
     folder_titles: std::sync::Arc<str>,
 }
 
+/// Folders that a user may view, with their titles
+type FolderTitles = std::collections::HashMap<String, String>;
+
+/// What a search finds
+#[derive(Default)]
+pub(crate) struct Found {
+    pub images: Vec<GalleryItem>,
+    /// The folder that was searched after the ones above it, each with its
+    /// title. Empty when it was the whole gallery.
+    pub within: Vec<(String, String)>,
+    /// Folders to narrow the search to
+    pub folders: Vec<FoundFolder>,
+    /// How many images there are in the whole gallery
+    pub total: usize,
+}
+
+pub(crate) struct FoundFolder {
+    pub path: String,
+    pub title: String,
+    /// Images in it and in the folders below
+    pub count: usize,
+}
+
+/// `folder` and the folders above it, outermost first
+fn folder_and_parents(folder: &str) -> impl Iterator<Item = &str> {
+    folder
+        .match_indices('/')
+        .map(|(at, _)| &folder[..at])
+        .chain((!folder.is_empty()).then_some(folder))
+}
+
+fn is_in_folder(path: &str, folder: &str) -> bool {
+    folder.is_empty()
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The folders right below `within` that have some of these images. When one
+/// of them has all, the ones below that.
+fn folders_with_images(
+    images: &[ViewableImage],
+    within: &str,
+    titles: &FolderTitles,
+) -> Vec<FoundFolder> {
+    let mut within = within;
+    loop {
+        let mut counts = std::collections::BTreeMap::new();
+        for image in images {
+            let below = folder_and_parents(&image.folder)
+                .find(|path| path.len() > within.len() && titles.contains_key(*path));
+            if let Some(path) = below {
+                *counts.entry(path).or_insert(0) += 1;
+            }
+        }
+        if let Some((path, count)) = counts.first_key_value()
+            && *count == images.len()
+        {
+            within = *path;
+            continue;
+        }
+        let mut folders: Vec<_> = counts
+            .into_iter()
+            .map(|(path, count)| FoundFolder {
+                path: path.to_string(),
+                title: titles[path].clone(),
+                count,
+            })
+            .collect();
+        folders.sort_by_key(|folder| std::cmp::Reverse(folder.count));
+        return folders;
+    }
+}
+
 impl ViewableImage {
     fn metadata_path(&self) -> String {
         super::grouping::canonical_metadata_path(&self.path)
@@ -325,8 +399,8 @@ impl Gallery {
     }
 
     /// The images in every folder that is listed and that `user` may view,
-    /// with what the user may see of them.
-    async fn viewable_images(&self, user: Option<&str>) -> Vec<ViewableImage> {
+    /// with what the user may see of them, and the titles of these folders.
+    async fn viewable_images(&self, user: Option<&str>) -> (Vec<ViewableImage>, FolderTitles) {
         let mut folders = Vec::new();
         {
             let cache = self.folder_cache.read_all().await;
@@ -366,8 +440,7 @@ impl Gallery {
         }
 
         let mut viewable = Vec::new();
-        let mut titles: std::collections::HashMap<String, String> =
-            std::collections::HashMap::new();
+        let mut titles = FolderTitles::new();
         for (folder, parents, title, images, config) in folders {
             let permissions = self
                 .resolve_folder_permissions(&folder, user)
@@ -378,16 +451,16 @@ impl Gallery {
             }
             // The gallery's own title would match every image.
             if !folder.is_empty() {
-                titles.insert(folder.clone(), normalize_text(&title));
+                titles.insert(folder.clone(), title);
             }
-            let folder_titles: std::sync::Arc<str> = parents
+            let folder_titles = parents
                 .iter()
                 .chain([&folder])
                 .filter_map(|path| titles.get(path))
                 .map(String::as_str)
                 .collect::<Vec<_>>()
-                .join("\n")
-                .into();
+                .join("\n");
+            let folder_titles: std::sync::Arc<str> = normalize_text(&folder_titles).into();
             let places = WordMatch {
                 tag: permissions.shows_tags(user.is_some()),
                 keyword: permissions.can_see_ai_analysis,
@@ -418,7 +491,7 @@ impl Gallery {
                     || cache.get(&image.path).is_some_and(|m| m.preview_ready)
             });
         }
-        viewable
+        (viewable, titles)
     }
 
     /// Images from several folders, sorted and ready for a page
@@ -445,7 +518,7 @@ impl Gallery {
         tag: &str,
         user: Option<&str>,
     ) -> Result<Vec<GalleryItem>, GalleryError> {
-        let mut images = self.viewable_images(user).await;
+        let (mut images, _) = self.viewable_images(user).await;
         images.retain(|image| image.places.tag || image.places.keyword);
         let paths = images.iter().map(ViewableImage::metadata_path).collect();
         let found = self.user_metadata_storage.find_tag(tag, paths).await?;
@@ -464,21 +537,25 @@ impl Gallery {
     /// in. A word also finds longer words that start with it. Only places
     /// that `user` may see count, for each word, so that a search can't tell
     /// what is in the others.
+    ///
+    /// `within` is the folder to search, with the ones below it. If `user`
+    /// may not view it or it isn't listed, this searches the whole gallery.
     pub(crate) async fn search_images(
         &self,
         query: &str,
+        within: &str,
         user: Option<&str>,
-    ) -> Result<Vec<GalleryItem>, GalleryError> {
+    ) -> Result<Found, GalleryError> {
         let mut words = crate::metadata_storage::words(query);
         words.sort();
         words.dedup();
         if words.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Found::default());
         }
         let show_filenames =
             self.config.image_indexing == crate::config::ImageIndexingMode::Filename;
 
-        let mut images = self.viewable_images(user).await;
+        let (mut images, titles) = self.viewable_images(user).await;
         // Versions of an image share its tags, but have captions of their own.
         let mut paths = Vec::with_capacity(images.len());
         for image in &images {
@@ -506,7 +583,22 @@ impl Gallery {
                     || has_word(&image.folder_titles, word)
             })
         });
-        Ok(self.build_found_items(images).await)
+
+        let total = images.len();
+        let within = if titles.contains_key(within) {
+            within
+        } else {
+            ""
+        };
+        images.retain(|image| is_in_folder(&image.folder, within));
+        Ok(Found {
+            within: folder_and_parents(within)
+                .filter_map(|path| Some((path.to_string(), titles.get(path)?.clone())))
+                .collect(),
+            folders: folders_with_images(&images, within, &titles),
+            images: self.build_found_items(images).await,
+            total,
+        })
     }
 
     fn sort_gallery_items(

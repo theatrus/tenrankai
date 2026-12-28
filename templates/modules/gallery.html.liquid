@@ -49,7 +49,8 @@
 
             {% if search_enabled %}
                 <form class="gallery-search" action="{{ gallery_url }}/_search" role="search">
-                    <input type="search" name="q" value="{% if search %}{{ search }}{% endif %}" maxlength="200" placeholder="Search" aria-label="Search this gallery" required>
+                    <input type="search" name="q" value="{% if search %}{{ search }}{% endif %}" maxlength="200" {% if search_in != "" %}placeholder="Search this folder" aria-label="Search this folder"{% else %}placeholder="Search" aria-label="Search this gallery"{% endif %} required>
+                    {% if search_in != "" %}<input type="hidden" name="in" value="{{ search_in }}">{% endif %}
                 </form>
             {% endif %}
 
@@ -84,6 +85,14 @@
         </div>
     </div>
     
+    {% if search_links %}
+        <nav class="search-links" aria-label="Search in">
+            {% for link in search_links %}
+                <a href="{{ link.url }}" class="filter-btn">{{ link.title }} <span class="filter-count">{{ link.count }}</span></a>
+            {% endfor %}
+        </nav>
+    {% endif %}
+
     <!-- Embedded gallery data for React component (always present for +New dropdown) -->
     <script type="application/json" id="gallery-data">
 {{ gallery_data_json }}

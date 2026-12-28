@@ -609,6 +609,8 @@ With `search = true` in a gallery's configuration, its pages have a search box. 
 
 People only find what they may see: tags count for those who may see tags, AI keywords for those with `can_see_ai_analysis`, and hidden images for those with `can_see_hidden`. File names only count with `image_indexing = "filename"`. A search shows at most 500 images, and says so when there are more.
 
+The box in a folder searches that folder and the ones below it (`&in=2024/iceland`). The results say how many matches there are, with links to the folders that have them and to the whole gallery.
+
 ### Multiple Galleries
 
 Tenrankai supports multiple independent gallery instances, each with its own:

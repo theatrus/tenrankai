@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Store tags in lower case, without spaces around them or repeats, also when they are set through the API.
 - Add the gallery setting `find_duplicates`, which looks for images that are in the gallery more than once. A new admin page shows them side by side, to keep them all or to delete some after moving their captions, tags and comments to the one that stays.
 - Add the gallery setting `hide_faces`, which covers the faces in all images of a gallery. A folder can have its own `hide_faces` in `_folder.md`, for the folders below it too. The server finds them itself, with a small model that comes with it. Owners can see the originals and correct each image on its page, and `check_first` shows an image only after an owner has checked it.
-- Add the gallery setting `search`, which adds a search box to the pages of a gallery. It finds images by tag, AI keyword, caption, file name and folder title, and only by what the person may see.
+- Add the gallery setting `search`, which adds a search box to the pages of a gallery. It finds images by tag, AI keyword, caption, file name and folder title, and only by what the person may see. In a folder it searches that folder and the ones below it. The results say how many matches there are and in which folders.
 - Add `[image_tagger]`, which finds keywords for images with a model that runs in the server, instead of OpenAI. No image leaves the server. It tags new images as soon as they are in the gallery.
 - Make a JPEG of RAW, HEIC and AVIF files before the image analysis, which couldn't read them.
 - Keep the AI alt-text of an image when a new analysis gives none.
