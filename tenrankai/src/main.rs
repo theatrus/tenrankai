@@ -12,7 +12,7 @@ use tenrankai::{
     commands,
     config::{ConfigStorageLoader, MultiSiteConfig},
     create_app_with_site_manager,
-    gallery::Gallery,
+    gallery::{Gallery, image_processing::MemoryBudget},
     image_analyzer::ImageAnalyzer,
     openai, posts,
     site::{SiteBuilder, SiteManager},
@@ -460,6 +460,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             force,
             dry_run,
         } => {
+            MemoryBudget::set_shared(config.server.memory_budget_fraction);
             commands::analyze::handle_analyze_command(
                 config, site, gallery, folder, limit, force, dry_run,
             )
@@ -1056,6 +1057,7 @@ async fn run_server(
 
     info!("Starting {} server", config.app.name);
     info!("Log level: {}", config.app.log_level);
+    MemoryBudget::set_shared(config.server.memory_budget_fraction);
 
     // ConfigStorage is required
     let config_storage_url = config.app.config_storage.as_ref().ok_or(

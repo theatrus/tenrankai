@@ -1,11 +1,13 @@
 // Image processing module - handles image resizing, format conversion, and serving
 pub mod formats;
+mod memory_budget;
 mod permit;
 mod resize;
 mod serve;
 mod types;
 
 // Re-export public items
+pub use memory_budget::{DEFAULT_FRACTION, MemoryBudget};
 pub use types::{LoadedImage, OutputFormat};
 
 // Re-export format-specific ICC profile extraction functions (path-based)

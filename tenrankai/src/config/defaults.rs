@@ -36,6 +36,11 @@ pub fn default_metadata_cache_size() -> usize {
     1000
 }
 
+/// Default part of the free memory for processing images
+pub fn default_memory_budget_fraction() -> f64 {
+    crate::gallery::image_processing::DEFAULT_FRACTION
+}
+
 /// Default AWS SDK log level (warn to reduce noise)
 pub fn default_aws_log_level() -> LogLevel {
     LogLevel::Warn
@@ -173,6 +178,7 @@ impl Default for Config {
             server: ServerConfig {
                 host: "127.0.0.1".to_string(),
                 port: 3000,
+                memory_budget_fraction: default_memory_budget_fraction(),
             },
             app: AppConfig {
                 name: "Tenrankai".to_string(),
