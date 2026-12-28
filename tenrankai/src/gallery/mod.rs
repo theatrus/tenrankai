@@ -54,6 +54,47 @@ use self::task_deduplicator::TaskDeduplicator;
 
 pub type SharedGallery = Arc<Gallery>;
 
+/// Images that a rescan or an upload has added, for whoever listens
+#[derive(Default)]
+pub(crate) struct NewImages {
+    /// None until someone listens
+    paths: std::sync::Mutex<Option<Vec<String>>>,
+    added: tokio::sync::Notify,
+}
+
+impl NewImages {
+    pub(crate) fn listen(&self) {
+        self.lock().get_or_insert_default();
+    }
+
+    pub(crate) fn add(&self, new: impl IntoIterator<Item = String>) {
+        if let Some(paths) = self.lock().as_mut() {
+            paths.extend(new);
+            if !paths.is_empty() {
+                self.added.notify_one();
+            }
+        }
+    }
+
+    pub(crate) async fn added(&self) {
+        self.added.notified().await;
+    }
+
+    pub(crate) fn has_any(&self) -> bool {
+        self.lock().as_ref().is_some_and(|paths| !paths.is_empty())
+    }
+
+    pub(crate) fn take(&self) -> Vec<String> {
+        self.lock().as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Vec<String>>> {
+        self.paths
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 pub struct Gallery {
     pub(crate) config: crate::GallerySystemConfig,
     /// Resolved source directory path (for filesystem sources only, for security checks)
@@ -90,6 +131,7 @@ pub struct Gallery {
     pub(crate) image_watermark_hash: Option<String>,
     /// Notifies listeners when metadata refresh completes (for shortcode index rebuild)
     pub(crate) metadata_generation: Arc<tokio::sync::Notify>,
+    pub(crate) new_images: NewImages,
     /// What each image looks like, to find the same one elsewhere in the gallery
     pub(crate) fingerprints: PersistentCache<duplicates::Fingerprint>,
     /// Held while fingerprints are being made
@@ -185,6 +227,7 @@ impl Gallery {
             image_watermark: None,
             image_watermark_hash: None,
             metadata_generation: Arc::new(tokio::sync::Notify::new()),
+            new_images: NewImages::default(),
         }
     }
 

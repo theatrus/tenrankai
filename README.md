@@ -39,7 +39,7 @@ The name "Tenrankai" (展覧会) is Japanese for "exhibition" or "gallery show",
 - **Pluggable User Storage**: Store users in TOML files, SQLite, PostgreSQL, or DynamoDB
 - **S3 Storage Support**: Store galleries, caches, templates, posts, and static files on Amazon S3
 - **Astrophotography Support**: Plate solving via [seiza](https://crates.io/crates/seiza) with object overlays, sky maps on image detail pages, and live transient (supernova) markers
-- **AI Image Analysis**: Optional OpenAI-powered keyword and alt-text generation
+- **AI Image Analysis**: Optional keywords from a model that runs in the server, or keywords and alt-text from OpenAI
 - **RSS Feeds**: Per-blog and per-category feeds with rich Open Graph metadata
 - **Post Categories**: Path-style category URLs configured via `_categories.md`
 - **Web-Based Post Editor**: In-browser post creation and editing with a gallery image picker (permission-gated)
@@ -492,13 +492,42 @@ cargo run -- cache invalidate -g main --size gallery --size medium # Specific si
 
 #### AI Image Analysis
 
-With an `[openai]` section in `config.toml`, Tenrankai can generate keywords
-and alt-text for gallery images using the OpenAI Vision API:
+Tenrankai can find keywords for gallery images, for search and tag pages. Only
+people with `can_see_ai_analysis` see them.
+
+With an `[image_tagger]` section in `config.toml`, a model that runs in the
+server does this, and no image leaves it:
+
+```toml
+[image_tagger]
+```
+
+This is all it needs. When the server starts for the first time, it downloads
+the model (0.9 GB) into `cache/image-tagger`. It then tags all images in the
+background, up to 500 every 15 minutes. New images go first: it tags them a few
+seconds after an upload, or when the gallery's next rescan finds them. An image
+takes one or two seconds. While it works, the server needs about 1.5 GB more
+memory.
+`config.example.toml` has the other settings.
+
+The model is [RAM++](https://github.com/xinyu1205/recognize-anything) (Apache
+License 2.0), as converted for [photo-tagger](https://github.com/logic/photo-tagger).
+It knows 4,585 English tags, and doesn't recognize people or write alt-text.
+Some of its keywords are wrong; `ignore_tags` leaves out the ones that bother
+you. Without internet access, put `ram.onnx` and `labels.tsv` from photo-tagger's
+[release](https://github.com/logic/photo-tagger/releases/tag/model-1) into the
+directory yourself.
+
+With an `[openai]` section instead, the OpenAI Vision API gives keywords and
+alt-text.
 
 ```bash
-cargo run -- analyze-images       # Analyze images and store results
-cargo run -- clear-analysis       # Clear stored AI analysis data
+cargo run -- analyze-images -g main       # Analyze images and store results
+cargo run -- clear-analysis -g main       # Clear stored AI analysis data
 ```
+
+Images that have keywords already keep them. `analyze-images --force` replaces
+them, but keeps the alt-text if the model gives none.
 
 To use another server that speaks the same API, set `api_url` in that section.
 `api_key` is still required, but can be any text if the server doesn't check it.
@@ -1318,7 +1347,7 @@ Visit http://localhost:5173/ during development. Before committing, run
 - ✅ **Astrophotography Support**: Plate solving, object overlays, sky maps, and transient markers via seiza
 - ✅ **RSS Feeds & Categories**: Per-blog and per-category feeds, path-style category URLs
 - ✅ **Web-Based Post Editor**: In-browser post creation/editing with gallery image picker
-- ✅ **AI Image Analysis**: OpenAI-powered keyword and alt-text generation
+- ✅ **AI Image Analysis**: Keywords from a model in the server, or keywords and alt-text from OpenAI
 - ✅ **Cache Management CLI**: Report, cleanup, and targeted invalidation commands
 - ✅ **ConfigStorage System**: Centralized site configuration via directory structure or S3
 - ✅ **CLI Config Commands**: Manage sites, galleries, and posts from command line

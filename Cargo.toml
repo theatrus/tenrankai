@@ -8,6 +8,7 @@ members = [
     "tenrankai-image",
     "tenrankai-metadata",
     "tenrankai-storage",
+    "tenrankai-tagger",
     "tenrankai-users",
     "tenrankai-video",
 ]
@@ -118,6 +119,7 @@ regex = "1"
 tenrankai-config-storage = { path = "tenrankai-config-storage" }
 tenrankai-email = { path = "tenrankai-email" }
 tenrankai-faces = { path = "tenrankai-faces" }
+tenrankai-tagger = { path = "tenrankai-tagger" }
 tenrankai-image = { path = "tenrankai-image" }
 tenrankai-metadata = { path = "tenrankai-metadata" }
 seiza = "0.73"

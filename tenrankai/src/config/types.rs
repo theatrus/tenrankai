@@ -16,6 +16,9 @@ pub struct Config {
     pub email: Option<email::EmailConfig>,
     #[serde(default)]
     pub openai: Option<openai::OpenAIConfig>,
+    /// Keywords from a model that runs in the server
+    #[serde(default)]
+    pub image_tagger: Option<crate::image_analyzer::ImageTaggerConfig>,
     #[serde(default)]
     pub cache_queue: Option<CacheQueueConfig>,
     /// Plate-solving data files (seiza star tiles and object catalog).

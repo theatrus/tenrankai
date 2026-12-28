@@ -13,6 +13,7 @@ use tenrankai::{
     config::{ConfigStorageLoader, MultiSiteConfig},
     create_app_with_site_manager,
     gallery::Gallery,
+    image_analyzer::ImageAnalyzer,
     openai, posts,
     site::{SiteBuilder, SiteManager},
     user_storage::{User, create_user_storage},
@@ -78,7 +79,7 @@ enum Commands {
     #[command(subcommand)]
     Astro(AstroCommands),
 
-    /// Analyze images using OpenAI Vision API to generate keywords and alt-text
+    /// Find keywords for images with [image_tagger], or keywords and alt-text with [openai]
     AnalyzeImages {
         /// Gallery name to analyze
         #[arg(short, long)]
@@ -1150,9 +1151,15 @@ async fn run_server(
         None
     };
 
-    let app =
-        create_app_with_site_manager(config.clone(), site_manager.clone(), cache_queue.clone())
-            .await;
+    let image_analyzer = ImageAnalyzer::from_config(&config).map(Arc::new);
+
+    let app = create_app_with_site_manager(
+        config.clone(),
+        site_manager.clone(),
+        cache_queue.clone(),
+        image_analyzer.clone(),
+    )
+    .await;
 
     // Convert all_galleries_map to Arc for background analysis
     let galleries_arc = Arc::new(all_galleries_map);
@@ -1178,27 +1185,13 @@ async fn run_server(
 
     // Start background image analysis if configured
     let background_analysis_token = tokio_util::sync::CancellationToken::new();
-    if let Some(openai_config) = &config.openai
-        && openai_config.enable_background_analysis
-    {
-        // We need to create a client here for the background task
-        match openai::OpenAIClient::new(openai_config.clone()) {
-            Ok(client) => {
-                openai::start_background_analysis(
-                    Arc::new(client),
-                    galleries_arc.clone(),
-                    openai_config.background_interval_minutes,
-                    openai_config.background_batch_size,
-                    background_analysis_token.clone(),
-                );
-            }
-            Err(e) => {
-                tracing::error!(
-                    "Failed to create OpenAI client for background analysis: {}",
-                    e
-                );
-            }
-        }
+    if let Some(analyzer) = image_analyzer {
+        openai::start_background_analysis(
+            analyzer,
+            galleries_arc.clone(),
+            ImageAnalyzer::background_runs(&config),
+            background_analysis_token.clone(),
+        );
     }
 
     // Set up SIGHUP handler and/or periodic config reload (Unix only)

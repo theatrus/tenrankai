@@ -187,6 +187,7 @@ impl Default for Config {
             },
             email: None,
             openai: None,
+            image_tagger: None,
             cache_queue: None,
             astro: None,
         }

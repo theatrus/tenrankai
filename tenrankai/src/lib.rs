@@ -11,6 +11,7 @@ pub mod email;
 pub mod faces_api;
 pub mod favicon;
 pub mod gallery;
+pub mod image_analyzer;
 pub mod logging;
 pub mod login;
 pub mod metadata_storage;
@@ -64,7 +65,7 @@ pub struct AppState {
     pub site_manager: Option<Arc<site::SiteManager>>,
     // Global resources (shared across all sites)
     pub email_provider: Option<email::DynEmailProvider>,
-    pub openai_client: Option<Arc<openai::OpenAIClient>>,
+    pub image_analyzer: Option<Arc<image_analyzer::ImageAnalyzer>>,
     pub cache_queue: Option<cache::queue::DynCacheQueue>,
     pub astro: Option<Arc<astro::AstroContext>>,
 }
@@ -76,7 +77,7 @@ impl AppState {
             site,
             site_manager: self.site_manager.clone(),
             email_provider: self.email_provider.clone(),
-            openai_client: self.openai_client.clone(),
+            image_analyzer: self.image_analyzer.clone(),
             cache_queue: self.cache_queue.clone(),
             astro: self.astro.clone(),
         }
@@ -271,7 +272,7 @@ pub async fn create_app(
         site: built_site.clone(),
         site_manager: None,
         email_provider: None,
-        openai_client: None,
+        image_analyzer: None,
         cache_queue: None,
         astro: None,
     };
@@ -284,6 +285,7 @@ pub async fn create_app_with_site_manager(
     config: Config,
     site_manager: Arc<site::SiteManager>,
     cache_queue: Option<cache::queue::DynCacheQueue>,
+    image_analyzer: Option<Arc<image_analyzer::ImageAnalyzer>>,
 ) -> axum::Router {
     // In multi-site mode, get the default site from SiteManager
     // The site_resolution_middleware will swap in the correct site per-request
@@ -321,29 +323,13 @@ pub async fn create_app_with_site_manager(
         None
     };
 
-    // Initialize OpenAI client if configured
-    let openai_client = if let Some(openai_config) = config.openai.clone() {
-        match openai::OpenAIClient::new(openai_config) {
-            Ok(client) => {
-                info!("OpenAI client initialized");
-                Some(Arc::new(client))
-            }
-            Err(e) => {
-                error!("Failed to initialize OpenAI client: {}", e);
-                None
-            }
-        }
-    } else {
-        None
-    };
-
     let astro = config.astro.as_ref().and_then(astro::AstroContext::load);
 
     let app_state = AppState {
         site: built_site.clone(),
         site_manager: Some(site_manager.clone()),
         email_provider,
-        openai_client,
+        image_analyzer,
         cache_queue,
         astro,
     };
