@@ -2,6 +2,7 @@ use crate::gallery::GalleryError;
 use crate::storage::{DynStorage, PreloadedReader};
 use image::{DynamicImage, ImageFormat};
 use std::io::{BufReader, Cursor};
+use std::sync::Arc;
 use tokio::runtime::Handle;
 
 pub use tenrankai_image::{ImageSize, OutputFormat};
@@ -72,6 +73,9 @@ pub struct LoadedImage {
     #[cfg(feature = "heif")]
     pub heif_info: Option<tenrankai_image::HeifImageInfo>,
     pub jpeg_gain_map: Option<tenrankai_image::formats::jpeg::JpegGainMap>,
+    /// The file, if it is an animated GIF or WebP image. `image` is its first
+    /// frame.
+    pub animation: Option<Arc<[u8]>>,
     /// The original format of the loaded image
     pub format: Option<ImageFormat>,
     /// The original path of the image (for error messages)
@@ -89,6 +93,7 @@ impl LoadedImage {
             #[cfg(feature = "heif")]
             heif_info: None,
             jpeg_gain_map: None,
+            animation: None,
             format: None,
             source_path,
         }
@@ -157,6 +162,7 @@ impl LoadedImage {
             jpeg_gain_map: (detected_format == Some(ImageFormat::Jpeg))
                 .then(|| tenrankai_image::formats::jpeg::JpegGainMap::decode(data))
                 .flatten(),
+            animation: tenrankai_image::is_animated(data).then(|| data.into()),
             format: detected_format,
             source_path: std::path::PathBuf::from(source_path_hint),
         })
@@ -181,6 +187,7 @@ impl LoadedImage {
             #[cfg(feature = "heif")]
             heif_info: None,
             jpeg_gain_map: None,
+            animation: None,
             format: Some(ImageFormat::Avif),
             source_path: std::path::PathBuf::from(source_path_hint),
         })
@@ -206,6 +213,7 @@ impl LoadedImage {
                     avif_info: None,
                     heif_info: Some(heif_info),
                     jpeg_gain_map: None,
+                    animation: None,
                     format: None, // image crate doesn't have HEIF variant
                     source_path: std::path::PathBuf::from(source_path_hint),
                 })
@@ -325,12 +333,14 @@ impl LoadedImage {
     }
 
     /// Cover faces, and drop everything else in the file that can show them:
-    /// the gain map has their outline, and the EXIF data a small preview.
+    /// the gain map has their outline, the EXIF data a small preview, and an
+    /// animation more frames, where nobody has looked for faces.
     pub fn hide_faces(
         &mut self,
         faces: &[tenrankai_faces::Region],
         style: tenrankai_faces::CoverStyle,
     ) -> Result<(), GalleryError> {
+        self.animation = None;
         #[cfg(feature = "avif")]
         if let Some(info) = &mut self.avif_info {
             info.exif_data = None;

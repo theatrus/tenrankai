@@ -195,6 +195,13 @@ impl Gallery {
                     if self.parse_size(size).is_err() {
                         return ApiResponse::InvalidSizeParameter.into_response();
                     }
+                    // Other formats would show only the first frame
+                    if parsed_size.is_animated()
+                        && accept_header.contains("image/webp")
+                        && self.animation_seconds(relative_path).await.is_some()
+                    {
+                        output_format = super::types::OutputFormat::WebP;
+                    }
                     let apply_watermark = self.should_apply_watermark(relative_path, size);
 
                     let cache_filename = self.generate_cache_filename(

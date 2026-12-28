@@ -2,14 +2,25 @@ use crate::gallery::types::ImageSize as SizeVariant;
 use crate::gallery::{Gallery, GalleryError};
 use crate::storage::{DynStorage, storage_exists_sync, storage_write_sync};
 use bytes::Bytes;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio::runtime::Handle;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use super::types::{ImageSize, LoadedImage, OutputFormat};
 use crate::gallery::faces::{ChecksUsed, ImageLoader};
 
 impl Gallery {
+    fn watermarks(&self) -> Watermarks {
+        Watermarks {
+            copyright_holder: self.config.copyright_holder.clone(),
+            image: self
+                .image_watermark
+                .clone()
+                .zip(self.config.image_watermark.clone()),
+        }
+    }
+
     /// Process multiple variants of an image in a single batch
     /// This loads the image once and generates all requested sizes/formats
     pub async fn process_image_batch(
@@ -45,12 +56,9 @@ impl Gallery {
 
             // Process in blocking thread
             let relative_path_owned = relative_path.to_string();
-            let copyright_holder = self.config.copyright_holder.clone();
-            let static_dir = std::path::PathBuf::from("static");
+            let watermarks = self.watermarks();
             let jpeg_quality = self.config.jpeg_quality.unwrap_or(85);
             let webp_quality = self.config.webp_quality.unwrap_or(85.0);
-            let image_watermark = self.image_watermark.clone();
-            let image_watermark_config = self.config.image_watermark.clone();
 
             // Pre-generate cache filenames (not full paths)
             let revision = self.faces_revision_of(relative_path);
@@ -151,29 +159,15 @@ impl Gallery {
                             apply_watermark
                         );
 
-                        // Clone the loaded image for this variant
-                        let mut variant_image = loaded_image.clone();
-
-                        // Resize to target dimensions
-                        variant_image.resize(dimensions.width, dimensions.height)?;
-
-                        // Apply text watermark if needed
-                        if apply_watermark && let Some(ref holder) = copyright_holder {
-                            let font_path = static_dir.join("DejaVuSans.ttf");
-                            variant_image.apply_watermark(holder, &font_path)?;
+                        let data = Variant {
+                            dimensions,
+                            animated: is_animated_size(&size_str),
+                            output_format,
+                            watermarks: apply_watermark.then_some(&watermarks),
+                            jpeg_quality,
+                            webp_quality,
                         }
-
-                        // Apply image watermark if configured (after text watermark)
-                        if apply_watermark
-                            && let Some(ref wm) = image_watermark
-                            && let Some(ref wm_config) = image_watermark_config
-                        {
-                            variant_image.apply_image_watermark(wm, wm_config)?;
-                        }
-
-                        // Encode the variant (returns bytes)
-                        let data =
-                            variant_image.encode(output_format, jpeg_quality, webp_quality)?;
+                        .encode(loaded_image.clone())?;
 
                         // Write to cache storage synchronously
                         storage_write_sync(
@@ -313,15 +307,13 @@ impl Gallery {
 
             // Process image and write to cache in blocking thread
             let relative_path_owned = relative_path.to_string();
-            let copyright_holder = self.config.copyright_holder.clone();
-            let static_dir = std::path::PathBuf::from("static");
+            let animated = is_animated_size(size);
+            let watermarks = self.watermarks();
             let jpeg_quality = self.config.jpeg_quality.unwrap_or(85);
             let webp_quality = self.config.webp_quality.unwrap_or(85.0);
             let cache_storage = self.cache_storage.clone();
             let loader = self.image_loader_for(relative_path, &revision)?;
             let runtime_handle = Handle::current();
-            let image_watermark = self.image_watermark.clone();
-            let image_watermark_config = self.config.image_watermark.clone();
 
             // Track this blocking task for graceful shutdown
             let _task_guard = self.track_blocking_task();
@@ -331,20 +323,16 @@ impl Gallery {
                 let _guard = _task_guard;
                 // Finish even if the request that started this is gone
                 let _permit = permit;
-                let (data, checks) = process_image_from_storage(
-                    &loader,
-                    &relative_path_owned,
+                let (image, checks) = loader.load(&relative_path_owned, &runtime_handle)?;
+                let data = Variant {
                     dimensions,
+                    animated,
                     output_format,
-                    apply_watermark,
-                    copyright_holder,
-                    &static_dir,
+                    watermarks: apply_watermark.then_some(&watermarks),
                     jpeg_quality,
                     webp_quality,
-                    &runtime_handle,
-                    image_watermark.as_deref(),
-                    image_watermark_config.as_ref(),
-                )?;
+                }
+                .encode(image)?;
 
                 // Write to cache storage synchronously
                 storage_write_sync(
@@ -498,45 +486,76 @@ impl Gallery {
     }
 }
 
-/// Process and resize image from storage, returning encoded bytes
-#[allow(clippy::too_many_arguments)]
-fn process_image_from_storage(
-    loader: &ImageLoader,
-    relative_path: &str,
-    dimensions: ImageSize,
-    output_format: OutputFormat,
-    apply_watermark: bool,
+fn is_animated_size(size: &str) -> bool {
+    SizeVariant::parse(size).is_some_and(|size| size.is_animated())
+}
+
+/// The watermarks of a gallery
+struct Watermarks {
     copyright_holder: Option<String>,
-    static_dir: &std::path::Path,
+    image: Option<(
+        Arc<tenrankai_image::ImageWatermark>,
+        crate::config::ImageWatermarkConfig,
+    )>,
+}
+
+impl Watermarks {
+    fn apply(&self, image: &mut LoadedImage) -> Result<(), GalleryError> {
+        if let Some(holder) = &self.copyright_holder {
+            image.apply_watermark(holder, Path::new("static/DejaVuSans.ttf"))?;
+        }
+        // After the text watermark
+        if let Some((watermark, config)) = &self.image {
+            image.apply_image_watermark(watermark, config)?;
+        }
+        Ok(())
+    }
+}
+
+/// One of the files made from an image
+struct Variant<'a> {
+    dimensions: ImageSize,
+    animated: bool,
+    output_format: OutputFormat,
+    watermarks: Option<&'a Watermarks>,
     jpeg_quality: u8,
     webp_quality: f32,
-    runtime_handle: &Handle,
-    image_watermark: Option<&tenrankai_image::ImageWatermark>,
-    image_watermark_config: Option<&crate::config::ImageWatermarkConfig>,
-) -> Result<(Vec<u8>, ChecksUsed), GalleryError> {
-    // Load image with all metadata from storage
-    let (mut loaded_image, checks) = loader.load(relative_path, runtime_handle)?;
+}
 
-    // Resize the image (this also handles gain maps)
-    loaded_image.resize(dimensions.width, dimensions.height)?;
-
-    // Apply text watermark if needed
-    if apply_watermark && let Some(holder) = copyright_holder {
-        let font_path = static_dir.join("DejaVuSans.ttf");
-        loaded_image.apply_watermark(&holder, &font_path)?;
+impl Variant<'_> {
+    fn encode(&self, mut image: LoadedImage) -> Result<Vec<u8>, GalleryError> {
+        if self.animated
+            && self.output_format == OutputFormat::WebP
+            && let Some(data) = image.animation.take()
+        {
+            let path = &image.source_path;
+            let encoded = tenrankai_image::encode_animated_webp(
+                &data,
+                self.webp_quality,
+                |frame| -> Result<_, GalleryError> {
+                    let mut frame = LoadedImage::new(frame, path.clone());
+                    self.prepare(&mut frame)?;
+                    Ok(frame.image)
+                },
+            );
+            match encoded {
+                Ok(Some(data)) => return Ok(data),
+                Ok(None) => debug!("Too large to animate: {}", path.display()),
+                Err(e) => warn!("Failed to animate {}: {}", path.display(), e),
+            }
+        }
+        self.prepare(&mut image)?;
+        image.encode(self.output_format, self.jpeg_quality, self.webp_quality)
     }
 
-    // Apply image watermark if configured (after text watermark)
-    if apply_watermark
-        && let Some(wm) = image_watermark
-        && let Some(wm_config) = image_watermark_config
-    {
-        loaded_image.apply_image_watermark(wm, wm_config)?;
+    fn prepare(&self, image: &mut LoadedImage) -> Result<(), GalleryError> {
+        // This also handles gain maps
+        image.resize(self.dimensions.width, self.dimensions.height)?;
+        if let Some(watermarks) = self.watermarks {
+            watermarks.apply(image)?;
+        }
+        Ok(())
     }
-
-    // Encode in requested format (returns bytes)
-    let data = loaded_image.encode(output_format, jpeg_quality, webp_quality)?;
-    Ok((data, checks))
 }
 
 /// Delete files that were just written if an owner changed the faces to hide

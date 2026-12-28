@@ -218,6 +218,7 @@ impl Gallery {
                 dimensions: None,
                 capture_date: None,
                 is_new: false,
+                animation_seconds: None,
                 user_metadata: None,
             });
         }
@@ -370,6 +371,7 @@ impl Gallery {
             dimensions,
             capture_date,
             is_new: self.is_new(modification_date),
+            animation_seconds: self.animation_seconds(image_path).await,
             user_metadata,
         }
     }
@@ -1489,8 +1491,9 @@ impl Gallery {
                     preview_images: None,
                     item_count: None,
                     dimensions: p.dimensions,
-                    capture_date: None, // Not needed for preview
-                    is_new: false,      // Not needed for preview
+                    capture_date: None,      // Not needed for preview
+                    is_new: false,           // Not needed for preview
+                    animation_seconds: None, // Not needed for preview
                     user_metadata: None,
                 })
                 .collect();

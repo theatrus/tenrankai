@@ -204,6 +204,7 @@ export interface GalleryItem {
   capture_date?: string;
   is_directory: boolean;
   is_new: boolean;
+  animation_seconds?: number;
   directory_preview?: string[];
   user_metadata?: ImageUserMetadata;
 }
