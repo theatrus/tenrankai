@@ -223,7 +223,10 @@ impl OpenAIClient {
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(60);
 
-            warn!("Rate limited by OpenAI API, retry after {}s", retry_after);
+            warn!(
+                "Rate limited by the image analysis API, retry after {}s",
+                retry_after
+            );
             return Err(OpenAIError::RateLimited {
                 retry_after_ms: retry_after * 1000,
             });

@@ -2,7 +2,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum OpenAIError {
-    #[error("OpenAI API error: {0}")]
+    #[error("Image analysis API error: {0}")]
     ApiError(String),
 
     #[error("Rate limit exceeded, retry after {retry_after_ms}ms")]

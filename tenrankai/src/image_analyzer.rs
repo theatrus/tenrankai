@@ -1,6 +1,6 @@
 //! Finds keywords for images, with OpenAI or a model that runs in the server
 
-use crate::openai::{ImageAnalysisResult, ImageContext, OpenAIClient, OpenAIError};
+use crate::openai::{ImageAnalysisResult, ImageContext, OpenAIClient, OpenAIConfig, OpenAIError};
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -53,6 +53,8 @@ pub struct ImageTaggerConfig {
     pub enable_background_analysis: bool,
     pub background_interval_minutes: u64,
     pub background_batch_size: usize,
+    /// What galleries must send to `tenrankai tag-server`. Only that uses it.
+    pub api_key: String,
 }
 
 impl Default for ImageTaggerConfig {
@@ -63,8 +65,68 @@ impl Default for ImageTaggerConfig {
             max_tags: 15,
             ignore_tags: Vec::new(),
             enable_background_analysis: true,
-            background_interval_minutes: 15,
-            background_batch_size: 500,
+            background_interval_minutes: default_interval(),
+            background_batch_size: default_batch_size(),
+            api_key: String::new(),
+        }
+    }
+}
+
+/// The `[image_analysis]` table of `config.toml`: a server of one's own that
+/// speaks OpenAI's Responses API, such as `tenrankai tag-server`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageAnalysisConfig {
+    pub api_url: String,
+    pub api_key: String,
+    #[serde(default = "default_model")]
+    pub model: String,
+    #[serde(default)]
+    pub rate_limit_ms: u64,
+    #[serde(default = "default_max_tokens")]
+    pub max_tokens: u32,
+    #[serde(default = "default_true")]
+    pub enable_background_analysis: bool,
+    #[serde(default = "default_interval")]
+    pub background_interval_minutes: u64,
+    #[serde(default = "default_batch_size")]
+    pub background_batch_size: usize,
+    /// Analyze new images as soon as they are there, without a limit
+    #[serde(default = "default_true")]
+    pub analyze_new_images: bool,
+}
+
+fn default_model() -> String {
+    "ram++".to_string()
+}
+
+fn default_max_tokens() -> u32 {
+    300
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_interval() -> u64 {
+    15
+}
+
+fn default_batch_size() -> usize {
+    500
+}
+
+impl From<ImageAnalysisConfig> for OpenAIConfig {
+    fn from(config: ImageAnalysisConfig) -> Self {
+        Self {
+            api_key: config.api_key,
+            api_url: config.api_url,
+            model: config.model,
+            rate_limit_ms: config.rate_limit_ms,
+            max_tokens: config.max_tokens,
+            enable_background_analysis: config.enable_background_analysis,
+            background_interval_minutes: config.background_interval_minutes,
+            background_batch_size: config.background_batch_size,
         }
     }
 }
@@ -97,50 +159,84 @@ impl AnalysisError {
     }
 }
 
+/// What to analyze without being asked
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackgroundRuns {
+    /// Minutes between runs over all images, and the most images in each
+    pub all_images: Option<(u64, usize)>,
+    /// Whether to analyze new images as soon as they are there
+    pub new_images: bool,
+}
+
 pub enum ImageAnalyzer {
     OpenAI(Box<OpenAIClient>),
     Local(LocalTagger),
 }
 
 impl ImageAnalyzer {
-    /// The one that is configured. `[image_tagger]` goes before `[openai]`.
+    /// The one that is configured. `[image_tagger]` goes before
+    /// `[image_analysis]`, and that before `[openai]`.
     pub fn from_config(config: &crate::Config) -> Option<Self> {
         if let Some(tagger) = config.image_tagger.clone() {
-            if config.openai.is_some() {
-                warn!("Using [image_tagger], so [openai] is not used");
+            if config.image_analysis.is_some() || config.openai.is_some() {
+                warn!("Using [image_tagger], so [image_analysis] and [openai] are not used");
             }
             return Some(Self::Local(LocalTagger::new(tagger)));
         }
-        match OpenAIClient::new(config.openai.clone()?) {
+        let (section, client) = match (config.image_analysis.clone(), config.openai.clone()) {
+            (Some(analysis), openai) => {
+                if openai.is_some() {
+                    warn!("Using [image_analysis], so [openai] is not used");
+                }
+                ("image_analysis", analysis.into())
+            }
+            (None, openai) => ("openai", openai?),
+        };
+        match OpenAIClient::new(client) {
             Ok(client) => {
-                info!("OpenAI client initialized");
+                info!("Analyzing images with the server in [{section}]");
                 Some(Self::OpenAI(Box::new(client)))
             }
             Err(e) => {
-                error!("Failed to initialize OpenAI client: {}", e);
+                error!("Can't use [{section}] for image analysis: {e}");
                 None
             }
         }
     }
 
-    /// Minutes between background runs and images in each, if they are on
-    pub fn background_runs(config: &crate::Config) -> Option<(u64, usize)> {
+    pub fn background_runs(config: &crate::Config) -> BackgroundRuns {
         if let Some(tagger) = &config.image_tagger {
-            return tagger.enable_background_analysis.then_some((
-                tagger.background_interval_minutes,
-                tagger.background_batch_size,
-            ));
+            return BackgroundRuns {
+                all_images: tagger.enable_background_analysis.then_some((
+                    tagger.background_interval_minutes,
+                    tagger.background_batch_size,
+                )),
+                new_images: tagger.enable_background_analysis,
+            };
         }
-        config
-            .openai
-            .as_ref()
-            .filter(|openai| openai.enable_background_analysis)
-            .map(|openai| {
-                (
-                    openai.background_interval_minutes,
-                    openai.background_batch_size,
-                )
-            })
+        if let Some(analysis) = &config.image_analysis {
+            return BackgroundRuns {
+                all_images: analysis.enable_background_analysis.then_some((
+                    analysis.background_interval_minutes,
+                    analysis.background_batch_size,
+                )),
+                new_images: analysis.analyze_new_images,
+            };
+        }
+        BackgroundRuns {
+            all_images: config
+                .openai
+                .as_ref()
+                .filter(|openai| openai.enable_background_analysis)
+                .map(|openai| {
+                    (
+                        openai.background_interval_minutes,
+                        openai.background_batch_size,
+                    )
+                }),
+            // OpenAI costs money, so there the batch size stays the limit.
+            new_images: false,
+        }
     }
 
     /// Get everything that `analyze` needs. This can take minutes.
@@ -193,7 +289,7 @@ impl LocalTagger {
         }
     }
 
-    async fn prepare(&self) -> Result<(), AnalysisError> {
+    pub(crate) async fn prepare(&self) -> Result<(), AnalysisError> {
         let _preparing = self.preparing.lock().await;
         if self.ready.load(Ordering::Acquire) {
             return Ok(());
@@ -204,7 +300,7 @@ impl LocalTagger {
         Ok(())
     }
 
-    async fn tag(&self, image: Vec<u8>) -> Result<Vec<String>, AnalysisError> {
+    pub(crate) async fn tag(&self, image: Vec<u8>) -> Result<Vec<String>, AnalysisError> {
         if !self.ready.load(Ordering::Acquire) {
             return Err(AnalysisError::NotReady);
         }
@@ -340,7 +436,7 @@ pub(crate) mod tests {
         ImageAnalyzer::Local(tagger)
     }
 
-    fn png(color: [u8; 3]) -> Vec<u8> {
+    pub(crate) fn png(color: [u8; 3]) -> Vec<u8> {
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbImage::from_pixel(4, 4, image::Rgb(color))
             .write_to(&mut png, image::ImageFormat::Png)
@@ -427,22 +523,37 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_local_tagger_goes_before_openai() {
+    fn uses_one_section_of_the_config() {
         let config = |text: &str| crate::Config {
             image_tagger: text
                 .contains("tagger")
                 .then(|| toml_edit::de::from_str("threads = 4").unwrap()),
+            image_analysis: text.contains("analysis").then(|| {
+                let quiet = match text.contains("quiet") {
+                    true => "enable_background_analysis = false",
+                    false => "",
+                };
+                let text = format!("api_url = 'http://localhost'\napi_key = 'key'\n{quiet}");
+                toml_edit::de::from_str(&text).unwrap()
+            }),
             openai: text
                 .contains("openai")
                 .then(|| toml_edit::de::from_str("api_key = \"key\"").unwrap()),
             ..Default::default()
         };
-        for (text, local, runs) in [
-            ("tagger openai", Some(true), Some((15, 500))),
-            ("tagger", Some(true), Some((15, 500))),
-            ("openai", Some(false), None),
-            ("", None, None),
+        for (text, local, all_images, new_images) in [
+            ("tagger openai", Some(true), Some((15, 500)), true),
+            ("tagger", Some(true), Some((15, 500)), true),
+            ("openai", Some(false), None, false),
+            ("analysis openai", Some(false), Some((15, 500)), true),
+            ("quiet analysis", Some(false), None, true),
+            ("tagger quiet analysis", Some(true), Some((15, 500)), true),
+            ("", None, None, false),
         ] {
+            let runs = BackgroundRuns {
+                all_images,
+                new_images,
+            };
             let config = config(text);
             let analyzer = ImageAnalyzer::from_config(&config);
             let is_local = analyzer.map(|a| matches!(a, ImageAnalyzer::Local(_)));

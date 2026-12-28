@@ -19,7 +19,7 @@ pub async fn handle_analyze_command(
     dry_run: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let analyzer = ImageAnalyzer::from_config(&config).ok_or(
-        "Image analysis is not configured. Add an [image_tagger] section, or an [openai] section with api_key, to config.toml.",
+        "Image analysis is not configured. Add an [image_tagger], [image_analysis] or [openai] section to config.toml.",
     )?;
 
     // Load gallery config from ConfigStorage

@@ -48,6 +48,10 @@ pub struct RootConfig {
     #[serde(default)]
     pub image_tagger: Option<crate::image_analyzer::ImageTaggerConfig>,
 
+    /// Image analysis on a server of one's own (shared across all sites)
+    #[serde(default)]
+    pub image_analysis: Option<crate::image_analyzer::ImageAnalysisConfig>,
+
     /// Cache generation queue configuration
     #[serde(default)]
     pub cache_queue: Option<CacheQueueConfig>,
@@ -66,6 +70,7 @@ impl From<RootConfig> for super::types::Config {
             email: config.email,
             openai: config.openai,
             image_tagger: config.image_tagger,
+            image_analysis: config.image_analysis,
             cache_queue: config.cache_queue,
             astro: config.astro,
         }
@@ -100,6 +105,7 @@ mod tests {
             email: None,
             openai: None,
             image_tagger: None,
+            image_analysis: None,
             cache_queue: None,
             astro: None,
         };

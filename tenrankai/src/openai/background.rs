@@ -4,17 +4,17 @@
 
 use super::{ImageContext, LocationContext};
 use crate::gallery::Gallery;
-use crate::image_analyzer::ImageAnalyzer;
+use crate::image_analyzer::{BackgroundRuns, ImageAnalyzer};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
-/// Get the analyzer ready and, with `runs`, start background image analysis
-/// for all galleries. `runs` has the minutes between runs and the images in each.
+/// Get the analyzer ready and start the background image analysis that `runs`
+/// asks for, for all galleries.
 pub fn start_background_analysis(
     analyzer: Arc<ImageAnalyzer>,
     galleries: Arc<std::collections::HashMap<String, Arc<Gallery>>>,
-    runs: Option<(u64, usize)>,
+    runs: BackgroundRuns,
     shutdown_token: CancellationToken,
 ) {
     tokio::spawn(async move {
@@ -26,17 +26,18 @@ pub fn start_background_analysis(
                 }
             }
         }
-        let Some((interval_minutes, batch_size)) = runs else {
+        if runs.all_images.is_none() && !runs.new_images {
             return;
-        };
-        info!(
-            "Starting background image analysis (interval: {} minutes, batch size: {})",
-            interval_minutes, batch_size
-        );
+        }
+        if let Some((minutes, images)) = runs.all_images {
+            info!(
+                "Starting background image analysis (interval: {minutes} minutes, batch size: {images})"
+            );
+        }
+        let (interval_minutes, batch_size) = runs.all_images.unwrap_or_default();
         let interval = std::time::Duration::from_secs(interval_minutes * 60);
-        // OpenAI costs money, so there the batch size stays the limit.
-        let is_local = matches!(*analyzer, ImageAnalyzer::Local(_));
-        if is_local {
+        if runs.new_images {
+            info!("Analyzing new images as soon as they are there");
             for gallery in galleries.values() {
                 gallery.new_images.listen();
             }
@@ -53,12 +54,12 @@ pub fn start_background_analysis(
                     info!("Background image analysis shutting down");
                     break;
                 }
-                _ = wait_for_new_images(&galleries), if is_local => {
+                _ = wait_for_new_images(&galleries), if runs.new_images => {
                     // More of the same upload may follow.
                     tokio::time::sleep(NEW_IMAGES_DELAY).await;
                     analyze_new_images(&analyzer, &galleries).await;
                 }
-                _ = tokio::time::sleep_until(next_run) => {
+                _ = tokio::time::sleep_until(next_run), if runs.all_images.is_some() => {
                     info!("Running background image analysis");
                     if let Err(e) = run_analysis_batch(&analyzer, &galleries, batch_size).await {
                         error!("Background analysis error: {}", e);

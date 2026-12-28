@@ -92,7 +92,7 @@ config_storage = "config.d"
 #
 # [openai]
 # api_key = "sk-..."
-# api_url = "https://api.openai.com/v1/responses"  # Or a compatible server of your own
+# api_url = "https://api.openai.com/v1/responses"
 # model = "gpt-4o"  # Default model for image analysis
 
 # =============================================================================
@@ -111,6 +111,25 @@ config_storage = "config.d"
 # enable_background_analysis = true  # Tag all images, and new ones later on
 # background_interval_minutes = 15
 # background_batch_size = 500
+# api_key = "..."       # Only for `tenrankai tag-server`: galleries must send it
+
+# =============================================================================
+# Optional: Image Analysis on Another Server
+# =============================================================================
+# Gets keywords for images from a server of your own: `tenrankai tag-server`, or
+# another one that speaks OpenAI's Responses API. If this section is there,
+# [openai] is not used.
+#
+# [image_analysis]
+# api_url = "http://tagger.example.net:8080/v1/responses"
+# api_key = "..."
+# model = "ram++"       # tag-server ignores this
+# rate_limit_ms = 0     # Least time between two requests
+# max_tokens = 300
+# enable_background_analysis = true  # Analyze all images
+# background_interval_minutes = 15
+# background_batch_size = 500
+# analyze_new_images = true  # Analyze new images right away, with no limit
 
 # =============================================================================
 # Optional: Cache Generation Queue
