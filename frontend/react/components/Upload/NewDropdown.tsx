@@ -56,10 +56,10 @@ export const NewDropdown: React.FC<NewDropdownProps> = ({ onUpload, onNewFolder 
             left: 0,
             marginTop: '4px',
             minWidth: '160px',
-            backgroundColor: 'var(--bg-color, #fff)',
-            border: '1px solid var(--border-color, #ccc)',
+            backgroundColor: 'var(--bg-secondary)',
+            border: '1px solid var(--border-color)',
             borderRadius: '4px',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+            boxShadow: '0 2px 8px var(--shadow-medium)',
             zIndex: 1000,
           }}
         >
@@ -72,12 +72,13 @@ export const NewDropdown: React.FC<NewDropdownProps> = ({ onUpload, onNewFolder 
               padding: '0.5rem 1rem',
               border: 'none',
               background: 'none',
+              color: 'var(--text-primary)',
               textAlign: 'left',
               cursor: 'pointer',
               fontSize: '0.9rem',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = 'var(--hover-bg, #f0f0f0)';
+              e.currentTarget.style.backgroundColor = 'var(--bg-hover)';
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.backgroundColor = 'transparent';
@@ -94,12 +95,13 @@ export const NewDropdown: React.FC<NewDropdownProps> = ({ onUpload, onNewFolder 
               padding: '0.5rem 1rem',
               border: 'none',
               background: 'none',
+              color: 'var(--text-primary)',
               textAlign: 'left',
               cursor: 'pointer',
               fontSize: '0.9rem',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = 'var(--hover-bg, #f0f0f0)';
+              e.currentTarget.style.backgroundColor = 'var(--bg-hover)';
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.backgroundColor = 'transparent';
