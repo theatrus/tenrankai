@@ -23,9 +23,6 @@ pub enum OpenAIError {
     #[error("Configuration error: {0}")]
     ConfigError(String),
 
-    #[error("Image not found: {0}")]
-    ImageNotFound(String),
-
     #[error("Metadata storage error: {0}")]
     MetadataStorageError(String),
 }

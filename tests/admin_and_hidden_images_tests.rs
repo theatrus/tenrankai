@@ -1773,6 +1773,57 @@ async fn test_versions_go_along_when_an_image_is_moved_or_copied() {
 }
 
 #[tokio::test]
+async fn test_a_renamed_folder_takes_only_its_own_files_along() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    let site_dir = temp_dir.path().join("config.d/sites/test");
+    std::fs::create_dir_all(&site_dir).unwrap();
+    std::fs::write(site_dir.join("site.toml"), "").unwrap();
+    config.config_storage = Some(temp_dir.path().join("config.d").display().to_string());
+
+    let photos = temp_dir.path().join("photos");
+    let write = |file: &str, content: &str| {
+        let path = photos.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    let files = [
+        "_folder.md",
+        "a.jpg",
+        "a.toml",
+        "trip.jpg",
+        "__versions/a_v1.jpg",
+        "day 1/b.jpg",
+    ];
+    for file in files {
+        write(&format!("trip/{file}"), &format!("+++\n+++\n{file}"));
+    }
+    write("a.jpg", "in the top folder");
+    write("taken/c.jpg", "in another folder");
+    let server = TestServer::new(create_app(config, None).await);
+    let rename = async |from: &str, to: &str| {
+        server
+            .post(&format!("/_admin/api/galleries/main/folders/{from}/rename"))
+            .add_header(header::COOKIE, admin_cookie())
+            .json(&serde_json::json!({"new_name": to}))
+            .await
+            .status_code()
+    };
+    let content = |file: &str| std::fs::read_to_string(photos.join(file)).unwrap_or_default();
+
+    assert_eq!(rename("trip", "taken").await, 400);
+    assert_eq!(rename("missing", "found").await, 404);
+    assert_eq!(rename("trip", "holiday").await, 200);
+    for file in files {
+        let moved = content(&format!("holiday/{file}"));
+        assert_eq!(moved, format!("+++\n+++\n{file}"), "{file}");
+    }
+    assert!(!photos.join("trip").exists());
+    assert_eq!(content("a.jpg"), "in the top folder");
+    assert_eq!(content("taken/c.jpg"), "in another folder");
+}
+
+#[tokio::test]
 async fn test_renamed_images_have_a_new_address_and_stay_hidden() {
     for indexing in [ImageIndexingMode::Filename, ImageIndexingMode::UniqueId] {
         let temp_dir = TempDir::new().unwrap();

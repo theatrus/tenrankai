@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hide all versions and the RAW file of a hidden image, also from metadata, comments, previews and downloads. A new version of a hidden image was shown.
 - Hide the copy of a hidden image too.
 - Move and copy the versions in `__versions` along with an image. They stayed behind.
+- Rename a folder through the admin API. It left the folder as it was, but could move files with the same names out of the gallery's top folder.
+- Never replace a file when an image is moved or copied and the storage can't say whether one is there.
+- Draw the `copyright_holder` on images when the static files are in S3 or outside the server's working directory. It was left out without a warning. Images already in the cache stay as they are until they are made again: `tenrankai cache invalidate -g main --size medium`.
 - Read roles without a `name`: the key of their table is their name.
 - Serve only images and videos at image addresses, and give an error when an image can't be resized.
 - Read an image again on a rescan only when it or a sidecar has changed. An image with a sidecar newer than itself was read in full on every rescan.

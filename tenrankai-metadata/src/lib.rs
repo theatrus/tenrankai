@@ -3,7 +3,7 @@ pub mod providers;
 pub mod types;
 
 pub use error::MetadataStorageError;
-pub use providers::{SidecarMetadataStorage, StorageMetadataBackend};
+pub use providers::StorageMetadataBackend;
 pub use types::{
     AstroObject, AstroSolution, Comment, FaceBox, FaceCheck, ImageUserMetadata, PickStatus,
 };

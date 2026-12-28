@@ -368,17 +368,8 @@ impl LoadedImage {
     }
 
     /// Apply text watermark to the image
-    pub fn apply_watermark(
-        &mut self,
-        copyright_holder: &str,
-        font_path: &std::path::Path,
-    ) -> Result<(), GalleryError> {
+    pub fn apply_watermark(&mut self, copyright_holder: &str) -> Result<(), GalleryError> {
         use crate::copyright::{CopyrightConfig, add_copyright_notice};
-
-        if !font_path.exists() {
-            tracing::debug!("Font file not found at {:?}, skipping watermark", font_path);
-            return Ok(());
-        }
 
         let copyright_config = CopyrightConfig {
             copyright_holder: copyright_holder.to_string(),
@@ -386,7 +377,7 @@ impl LoadedImage {
             padding: 10,
         };
 
-        match add_copyright_notice(&self.image, &copyright_config, font_path) {
+        match add_copyright_notice(&self.image, &copyright_config) {
             Ok(watermarked) => {
                 self.image = watermarked;
                 Ok(())

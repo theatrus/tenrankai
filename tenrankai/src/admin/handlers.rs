@@ -3039,24 +3039,16 @@ pub async fn create_gallery_folder(
 
     // Check if folder already exists
     let folder_md_path = format!("{}/_folder.md", new_folder_path);
-    if gallery_obj
-        .source_storage()
-        .exists(&folder_md_path)
-        .await
-        .unwrap_or(false)
-    {
-        return Err(AdminError::AlreadyExists(format!(
-            "Folder already exists: {}",
-            new_folder_path
-        )));
-    }
-
-    // Also check if there are any files in that path (folder exists without _folder.md)
-    let entries = gallery_obj
-        .source_storage()
-        .list(&new_folder_path)
-        .await
-        .unwrap_or_default();
+    let entries = match gallery_obj.source_storage().list(&new_folder_path).await {
+        Ok(entries) => entries,
+        Err(StorageError::NotFound(_)) => Vec::new(),
+        Err(e) => {
+            return Err(AdminError::Internal(format!(
+                "Failed to look for {}: {}",
+                new_folder_path, e
+            )));
+        }
+    };
     if !entries.is_empty() {
         return Err(AdminError::AlreadyExists(format!(
             "Folder already exists: {}",
@@ -3364,75 +3356,75 @@ pub async fn rename_gallery_folder(
         new_name.to_string()
     };
 
-    // Check if destination already exists
-    let new_folder_metadata = format!("{}/_folder.md", new_path);
-    if storage.exists(&new_folder_metadata).await.unwrap_or(false) {
+    let failed = |e: StorageError| AdminError::Internal(format!("Failed to rename folder: {}", e));
+    let list = async |folder: &str| match storage.list_recursive(folder).await {
+        Err(StorageError::NotFound(_)) => Ok(Vec::new()),
+        result => result.map_err(failed),
+    };
+    if !list(&new_path).await?.is_empty() {
         return Err(AdminError::BadRequest(format!(
             "A folder named '{}' already exists",
             new_name
         )));
     }
-
-    // List all files in the source folder recursively
-    let all_files = storage
-        .list_recursive(&folder_path)
-        .await
-        .map_err(|e| AdminError::Internal(format!("Failed to list folder contents: {}", e)))?;
-
-    // Move each file
-    for entry in &all_files {
-        if !entry.is_dir {
-            // Calculate new path by replacing the folder prefix
-            let relative_path = entry
-                .path
-                .strip_prefix(&folder_path)
-                .unwrap_or(&entry.path)
-                .trim_start_matches('/');
-            let dest_path = if relative_path.is_empty() {
-                new_path.clone()
-            } else {
-                format!("{}/{}", new_path, relative_path)
-            };
-
-            // Move the file
-            if storage.copy(&entry.path, &dest_path).await.is_ok() {
-                let _ = storage.delete(&entry.path).await;
-            }
-        }
+    let entries = list(&folder_path).await?;
+    if entries.is_empty() {
+        return Err(AdminError::NotFound(format!(
+            "No files in folder: {}",
+            folder_path
+        )));
     }
 
-    // Queue cache cleanup for old paths and generation for new paths
-    if let Some(cache_queue) = app_state.cache_queue() {
-        for entry in &all_files {
-            if !entry.is_dir
-                && crate::gallery::grouping::is_image_extension(
-                    path_utils::filename(&entry.path)
-                        .rsplit('.')
-                        .next()
-                        .unwrap_or(""),
-                )
-            {
-                let relative_path = entry
-                    .path
-                    .strip_prefix(&folder_path)
-                    .unwrap_or(&entry.path)
-                    .trim_start_matches('/');
-                let dest_path = if relative_path.is_empty() {
-                    new_path.clone()
-                } else {
-                    format!("{}/{}", new_path, relative_path)
-                };
+    // The path of an entry starts at the listed folder
+    let (folders, files): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| entry.is_dir);
+    let files: Vec<(String, String)> = files
+        .into_iter()
+        .map(|entry| {
+            (
+                format!("{}/{}", folder_path, entry.path),
+                format!("{}/{}", new_path, entry.path),
+            )
+        })
+        .collect();
 
-                // Cleanup old cache
-                let _ = cache_queue
-                    .submit_cleanup(CacheCleanupRequest::new(&site, &gallery, &entry.path))
-                    .await;
-
-                // Generate new cache
-                let _ = cache_queue
-                    .submit(CacheGenerationRequest::new(&site, &gallery, &dest_path))
-                    .await;
+    // Delete nothing until everything is in the new folder
+    for (index, (old, new)) in files.iter().enumerate() {
+        if let Err(e) = storage.copy(old, new).await {
+            for (_, copied) in &files[..index] {
+                let _ = storage.delete(copied).await;
             }
+            return Err(failed(e));
+        }
+    }
+    let mut not_deleted = Vec::new();
+    for (old, _) in &files {
+        if let Err(e) = storage.delete(old).await {
+            tracing::warn!("Failed to delete {} after a rename: {}", old, e);
+            not_deleted.push(old.as_str());
+        }
+    }
+    let mut old_folders: Vec<String> = folders
+        .iter()
+        .map(|entry| format!("{}/{}", folder_path, entry.path))
+        .collect();
+    old_folders.push(folder_path.clone());
+    // A folder has to be empty, so start with the innermost ones
+    old_folders.sort_by_key(|folder| std::cmp::Reverse(folder.len()));
+    for folder in &old_folders {
+        let _ = storage.delete_directory(folder).await;
+        gallery_obj.remove_folder_preview(folder).await;
+    }
+
+    for (old, new) in files.iter().filter(|(old, _)| gallery_obj.is_media(old)) {
+        if let Some(cache_queue) = app_state.cache_queue() {
+            let _ = cache_queue
+                .submit_cleanup(CacheCleanupRequest::new(&site, &gallery, old))
+                .await;
+            let _ = cache_queue
+                .submit(CacheGenerationRequest::new(&site, &gallery, new))
+                .await;
+        } else {
+            gallery_obj.remove_image_cache(old).await;
         }
     }
 
@@ -3441,6 +3433,13 @@ pub async fn rename_gallery_folder(
         .refresh_folder_cache()
         .await
         .map_err(|e| AdminError::Internal(format!("Failed to refresh cache: {}", e)))?;
+
+    if !not_deleted.is_empty() {
+        return Err(AdminError::Internal(format!(
+            "The folder was copied, but these files are still in the old one too: {}",
+            not_deleted.join(", ")
+        )));
+    }
 
     Ok(Json(RenameFolderResponse {
         success: true,
@@ -3572,9 +3571,16 @@ pub async fn move_gallery_images(
         };
 
         // Check if destination already has this file
-        if storage.exists(&dest_path).await.unwrap_or(false) {
-            errors.push(format!("File already exists at destination: {}", filename));
-            continue;
+        match storage.exists(&dest_path).await {
+            Ok(false) => {}
+            Ok(true) => {
+                errors.push(format!("File already exists at destination: {}", filename));
+                continue;
+            }
+            Err(e) => {
+                errors.push(format!("Failed to look for {}: {}", dest_path, e));
+                continue;
+            }
         }
 
         let version_files =
@@ -3851,9 +3857,16 @@ pub async fn copy_gallery_images(
         };
 
         // Check if destination already has this file
-        if storage.exists(&dest_path).await.unwrap_or(false) {
-            errors.push(format!("File already exists at destination: {}", filename));
-            continue;
+        match storage.exists(&dest_path).await {
+            Ok(false) => {}
+            Ok(true) => {
+                errors.push(format!("File already exists at destination: {}", filename));
+                continue;
+            }
+            Err(e) => {
+                errors.push(format!("Failed to look for {}: {}", dest_path, e));
+                continue;
+            }
         }
 
         let version_files =

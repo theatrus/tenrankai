@@ -119,16 +119,6 @@ pub struct ImageContext {
 }
 
 impl OpenAIRequest {
-    /// Create a new image analysis request
-    pub fn new_image_analysis(model: &str, base64_image: &str, max_tokens: u32) -> Self {
-        Self::new_image_analysis_with_context(
-            model,
-            base64_image,
-            max_tokens,
-            ImageContext::default(),
-        )
-    }
-
     /// Create a new image analysis request with context
     pub fn new_image_analysis_with_context(
         model: &str,
@@ -280,7 +270,12 @@ mod tests {
 
     #[test]
     fn test_request_serialization() {
-        let request = OpenAIRequest::new_image_analysis("gpt-5.2", "dGVzdA==", 300);
+        let request = OpenAIRequest::new_image_analysis_with_context(
+            "gpt-5.2",
+            "dGVzdA==",
+            300,
+            ImageContext::default(),
+        );
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("gpt-5.2"));
         assert!(json.contains("input_text"));

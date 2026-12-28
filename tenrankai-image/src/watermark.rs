@@ -1,8 +1,7 @@
-use ab_glyph::{FontVec, PxScale};
+use ab_glyph::{FontRef, PxScale};
 use image::{DynamicImage, Rgba, RgbaImage};
 use imageproc::drawing::{draw_text_mut, text_size};
 use std::error::Error;
-use std::path::Path;
 
 use crate::luminance::calculate_luminance;
 
@@ -26,8 +25,8 @@ impl Default for CopyrightConfig {
     }
 }
 
-// We'll load the font at runtime instead of compile time
-// This allows the font to be optional
+/// In the binary, because the static files can be in S3 or in any directory
+const FONT: &[u8] = include_bytes!("../../static/DejaVuSans.ttf");
 
 /// Add a copyright notice to an image
 pub fn add_copyright_notice(
@@ -35,14 +34,11 @@ pub fn add_copyright_notice(
     copyright_text: &str,
     font_size: f32,
     padding: u32,
-    font_path: &Path,
 ) -> Result<DynamicImage, Box<dyn Error>> {
     // Convert to RGBA if not already
     let mut rgba_image = image.to_rgba8();
 
-    // Load the font from file
-    let font_data = std::fs::read(font_path)?;
-    let font = FontVec::try_from_vec(font_data).map_err(|_| "Failed to parse font")?;
+    let font = FontRef::try_from_slice(FONT)?;
 
     let scale = PxScale::from(font_size);
 
@@ -53,7 +49,7 @@ pub fn add_copyright_notice(
     let _image_width = rgba_image.width();
     let image_height = rgba_image.height();
     let x = padding as i32;
-    let y = (image_height - padding - text_height) as i32;
+    let y = image_height.saturating_sub(padding + text_height) as i32;
 
     // Sample the area where text will be drawn to determine if we need black or white text
     let text_color = determine_text_color(&rgba_image, x as u32, y as u32, text_width, text_height);
@@ -139,22 +135,16 @@ mod tests {
 
     #[test]
     fn test_add_copyright_notice() {
-        // Skip test if font file doesn't exist
-        let font_path = std::path::Path::new("static/DejaVuSans.ttf");
-        if !font_path.exists() {
-            // Can't test without font file
-            return;
-        }
-
         // Create a test image
         let img =
             DynamicImage::ImageRgba8(RgbaImage::from_pixel(200, 200, Rgba([128, 128, 128, 255])));
 
-        let result = add_copyright_notice(&img, "© 2024 Test Photographer", 16.0, 5, font_path);
+        let result = add_copyright_notice(&img, "© 2024 Test Photographer", 16.0, 5);
         assert!(result.is_ok());
 
         let output_img = result.unwrap();
         assert_eq!(output_img.width(), 200);
         assert_eq!(output_img.height(), 200);
+        assert_ne!(output_img.to_rgba8(), img.to_rgba8());
     }
 }
