@@ -574,22 +574,22 @@ impl Gallery {
         };
 
         // Insert updated folder cache entry
+        let folder = super::CachedFolderMetadata {
+            metadata,
+            metadata_last_modified,
+            subdirectories: classified.subdirectories,
+            images: classified.images,
+            recursive_image_count,
+            direct_size,
+            recursive_size,
+            preview_items,
+            image_groups,
+        };
+        let new_images = self.images_not_cached_yet([&folder]).await;
         self.folder_cache
-            .insert(
-                folder_path.to_string(),
-                super::CachedFolderMetadata {
-                    metadata,
-                    metadata_last_modified,
-                    subdirectories: classified.subdirectories,
-                    images: classified.images,
-                    recursive_image_count,
-                    direct_size,
-                    recursive_size,
-                    preview_items,
-                    image_groups,
-                },
-            )
+            .insert(folder_path.to_string(), folder)
             .await;
+        self.new_images.add(new_images);
 
         self.set_folder_hide_faces(self.folder_cache.read_all().await.iter());
 
@@ -1290,7 +1290,7 @@ impl Gallery {
 
         self.set_folder_hide_faces(new_cache.iter());
 
-        let new_images = self.images_not_cached_yet(&new_cache).await;
+        let new_images = self.images_not_cached_yet(new_cache.values()).await;
 
         // Replace entire folder cache
         self.folder_cache.replace_all(new_cache.clone()).await;
@@ -1325,7 +1325,7 @@ impl Gallery {
     /// None when it is empty, since the server has just started then.
     async fn images_not_cached_yet(
         &self,
-        folders: &std::collections::HashMap<String, super::CachedFolderMetadata>,
+        folders: impl IntoIterator<Item = &super::CachedFolderMetadata>,
     ) -> Vec<String> {
         let cached = self.folder_cache.read_all().await;
         if cached.is_empty() {
@@ -1334,7 +1334,7 @@ impl Gallery {
         let known: std::collections::HashSet<&String> =
             cached.values().flat_map(|folder| &folder.images).collect();
         folders
-            .values()
+            .into_iter()
             .flat_map(|folder| {
                 let hides = folder.metadata.as_ref().map(|m| &m.config);
                 folder

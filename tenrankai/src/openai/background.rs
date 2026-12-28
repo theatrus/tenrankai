@@ -56,16 +56,15 @@ pub fn start_background_analysis(
                 _ = wait_for_new_images(&galleries), if is_local => {
                     // More of the same upload may follow.
                     tokio::time::sleep(NEW_IMAGES_DELAY).await;
-                    analyze_new_images(&analyzer, &galleries).await;
+                    if let Err(e) = analyze_new_images(&analyzer, &galleries).await {
+                        error!("Background analysis error: {}", e);
+                    }
                 }
                 _ = tokio::time::sleep_until(next_run) => {
                     info!("Running background image analysis");
-                    if let Err(e) = run_analysis_batch(&analyzer, &galleries, batch_size).await {
-                        error!("Background analysis error: {}", e);
-                    }
+                    let wait = run_analysis(&analyzer, &galleries, batch_size).await;
                     next_run = tokio::time::Instant::now();
-                    // Otherwise it made way for new images and goes on after them.
-                    if !has_new_images(&galleries) {
+                    if wait {
                         next_run += interval;
                     }
                 }
@@ -88,15 +87,33 @@ fn has_new_images(galleries: &std::collections::HashMap<String, Arc<Gallery>>) -
     galleries.values().any(|g| g.new_images.has_any())
 }
 
+/// Analyze images when a run is due. Returns whether to wait for the next one.
+/// If not, it made way for new images and goes on after them.
+async fn run_analysis(
+    analyzer: &ImageAnalyzer,
+    galleries: &std::collections::HashMap<String, Arc<Gallery>>,
+    batch_size: usize,
+) -> bool {
+    // They still wait here if the model wasn't ready when they were added.
+    let mut result = Ok(());
+    if has_new_images(galleries) {
+        result = analyze_new_images(analyzer, galleries).await;
+    }
+    if result.is_ok() {
+        result = run_analysis_batch(analyzer, galleries, batch_size).await;
+    }
+    if let Err(e) = &result {
+        error!("Background analysis error: {}", e);
+    }
+    result.is_err() || !has_new_images(galleries)
+}
+
 /// Analyze images that were just added, before any that still wait
 async fn analyze_new_images(
     analyzer: &ImageAnalyzer,
     galleries: &std::collections::HashMap<String, Arc<Gallery>>,
-) {
-    if let Err(e) = analyzer.prepare().await {
-        error!("The image analysis is not ready: {}", e);
-        return;
-    }
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    analyzer.prepare().await?;
     for (gallery_name, gallery) in galleries {
         let mut images = Vec::new();
         for path in gallery.new_images.take() {
@@ -109,6 +126,7 @@ async fn analyze_new_images(
             info!("Analyzed {count} new images in gallery '{gallery_name}'");
         }
     }
+    Ok(())
 }
 
 /// Run a single batch of image analysis across all galleries
@@ -536,13 +554,60 @@ pub(crate) mod tests {
         wait_for_new_images(&galleries).await;
         run_analysis_batch(&analyzer, &galleries, 10).await.unwrap();
         assert!(!has_keywords("old.png").await);
-        analyze_new_images(&analyzer, &galleries).await;
+        analyze_new_images(&analyzer, &galleries).await.unwrap();
         assert!(has_keywords("new.png").await);
         for name in ["old.png", "unheard.png", "hidden.png"] {
             assert!(!has_keywords(name).await, "{name}");
         }
         run_analysis_batch(&analyzer, &galleries, 10).await.unwrap();
         assert!(has_keywords("old.png").await && has_keywords("unheard.png").await);
+    }
+
+    #[tokio::test]
+    async fn uploads_are_new_images() {
+        let source = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let save = |name: &str| {
+            image::RgbImage::from_pixel(4, 4, image::Rgb([255, 0, 0]))
+                .save(source.path().join(name))
+                .unwrap();
+        };
+        save("old.png");
+        let gallery =
+            Arc::new(gallery(source.path(), cache.path(), ImageIndexingMode::Filename).await);
+        gallery.refresh_folder_cache().await.unwrap();
+        gallery.new_images.listen();
+        // What the upload handler does
+        for _ in 0..2 {
+            save("upload.png");
+            gallery
+                .refresh_single_image_metadata("upload.png")
+                .await
+                .unwrap();
+            gallery.refresh_single_folder_cache("").await.unwrap();
+        }
+        save("copied.png");
+        gallery.refresh_folder_cache().await.unwrap();
+        assert_eq!(gallery.new_images.take(), ["upload.png", "copied.png"]);
+
+        // They wait until the model is ready, without a try after each other
+        let galleries = std::collections::HashMap::from([("main".to_string(), gallery.clone())]);
+        gallery.new_images.add(["upload.png".to_string()]);
+        let no_model = ImageAnalyzer::Local(crate::image_analyzer::LocalTagger::new(
+            crate::image_analyzer::ImageTaggerConfig {
+                // Not a directory, so there can't be a model in it
+                model_directory: source.path().join("old.png/model"),
+                ..Default::default()
+            },
+        ));
+        assert!(run_analysis(&no_model, &galleries, 1).await);
+        assert!(has_new_images(&galleries));
+
+        let analyzer = crate::image_analyzer::tests::test_tagger();
+        assert!(run_analysis(&analyzer, &galleries, 0).await);
+        assert!(!has_new_images(&galleries));
+        let metadata = gallery.user_metadata_storage.load("upload.png").await;
+        assert_eq!(metadata.unwrap().unwrap().ai_keywords, ["Red"]);
     }
 
     #[tokio::test]
