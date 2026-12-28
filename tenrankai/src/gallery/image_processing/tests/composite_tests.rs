@@ -357,7 +357,7 @@ async fn test_image_crate_avif_support() {
 #[cfg(feature = "avif")]
 #[tokio::test]
 async fn test_composite_with_avif_images() {
-    let (_gallery, temp_dir) = create_test_gallery().await;
+    let (gallery, temp_dir) = create_test_gallery().await;
 
     // Create test AVIF images with distinct colors
     let mut images = vec![];
@@ -387,77 +387,55 @@ async fn test_composite_with_avif_images() {
         )
         .expect("Failed to save AVIF");
 
-        images.push(crate::gallery::GalleryItem {
-            media_kind: "image",
-            video: None,
-            label: format!("test_{:03}", i),
-            display_name: Some(format!("Test {}", i)),
-            description: None,
-            path: filename.clone(),
-            file_path: Some(filename), // Actual filesystem path
-            parent_path: None,
-            is_directory: false,
-            thumbnail_url: None,
-            gallery_url: None,
-            preview_images: None,
-            item_count: None,
-            dimensions: Some((100, 100)),
-            capture_date: None,
-            is_new: false,
-            animation_seconds: None,
-            user_metadata: None,
-        });
+        images.push(
+            gallery
+                .covered_jpeg(&filename, "medium")
+                .await
+                .expect("Failed to resize AVIF"),
+        );
     }
 
     // Create composite
-    let result = tokio::task::spawn_blocking(move || {
-        crate::composite::create_composite_preview(temp_dir.path().to_path_buf(), images)
-    })
-    .await
-    .expect("Task failed");
+    let composite_img = crate::composite::create_composite_preview(&images);
 
-    assert!(result.is_ok(), "Should create composite with AVIF images");
+    // Verify it's not all white (which would indicate images weren't loaded)
+    let rgb_img = composite_img.to_rgb8();
+    let (width, height) = rgb_img.dimensions();
 
-    if let Ok(composite_img) = result {
-        // Verify it's not all white (which would indicate images weren't loaded)
-        let rgb_img = composite_img.to_rgb8();
-        let (width, height) = rgb_img.dimensions();
+    // Sample center of each quadrant where the images should be
+    let sample_points = [
+        (width / 4, height / 4),         // Top-left - should be red
+        (3 * width / 4, height / 4),     // Top-right - should be green
+        (width / 4, 3 * height / 4),     // Bottom-left - should be blue
+        (3 * width / 4, 3 * height / 4), // Bottom-right - should be yellow
+    ];
 
-        // Sample center of each quadrant where the images should be
-        let sample_points = [
-            (width / 4, height / 4),         // Top-left - should be red
-            (3 * width / 4, height / 4),     // Top-right - should be green
-            (width / 4, 3 * height / 4),     // Bottom-left - should be blue
-            (3 * width / 4, 3 * height / 4), // Bottom-right - should be yellow
-        ];
+    // Count unique colors found
+    let mut unique_colors = std::collections::HashSet::new();
+    let mut non_white_pixels = 0;
 
-        // Count unique colors found
-        let mut unique_colors = std::collections::HashSet::new();
-        let mut non_white_pixels = 0;
+    for (x, y) in &sample_points {
+        let pixel = rgb_img.get_pixel(*x, *y);
+        let color = (pixel[0], pixel[1], pixel[2]);
+        unique_colors.insert(color);
 
-        for (x, y) in &sample_points {
-            let pixel = rgb_img.get_pixel(*x, *y);
-            let color = (pixel[0], pixel[1], pixel[2]);
-            unique_colors.insert(color);
-
-            if color != (255, 255, 255) && color != (200, 200, 200) {
-                // Not white or border
-                non_white_pixels += 1;
-            }
-
-            println!("Pixel at ({}, {}): {:?}", x, y, color);
+        if color != (255, 255, 255) && color != (200, 200, 200) {
+            // Not white or border
+            non_white_pixels += 1;
         }
 
-        assert!(
-            unique_colors.len() >= 3,
-            "Composite should show different colored images. Found {} unique colors",
-            unique_colors.len()
-        );
-
-        assert!(
-            non_white_pixels >= 3,
-            "At least 3 quadrants should have non-white colors. Found {}",
-            non_white_pixels
-        );
+        println!("Pixel at ({}, {}): {:?}", x, y, color);
     }
+
+    assert!(
+        unique_colors.len() >= 3,
+        "Composite should show different colored images. Found {} unique colors",
+        unique_colors.len()
+    );
+
+    assert!(
+        non_white_pixels >= 3,
+        "At least 3 quadrants should have non-white colors. Found {}",
+        non_white_pixels
+    );
 }
