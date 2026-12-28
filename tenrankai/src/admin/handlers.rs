@@ -3285,6 +3285,30 @@ pub async fn ensure_watermark_folder(
     }))
 }
 
+fn is_folder_file(path: &str) -> bool {
+    path_utils::filename(path) == "_folder.md"
+}
+
+/// Delete files in the given order, with the `_folder.md` files at the end.
+/// Those stay if anything else does, because they say who may see it. Returns
+/// the files that could not be deleted.
+async fn delete_folder_contents<'a>(
+    storage: &DynStorage,
+    paths: impl Iterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let mut not_deleted = Vec::new();
+    for path in paths {
+        if is_folder_file(path) && !not_deleted.is_empty() {
+            break;
+        }
+        if let Err(e) = storage.delete(path).await {
+            tracing::warn!("Failed to delete {} for a folder rename: {}", path, e);
+            not_deleted.push(path);
+        }
+    }
+    not_deleted
+}
+
 /// Rename a folder in a gallery
 pub async fn rename_gallery_folder(
     ResolvedState(app_state): ResolvedState,
@@ -3377,7 +3401,17 @@ pub async fn rename_gallery_folder(
 
     // The path of an entry starts at the listed folder
     let (folders, files): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| entry.is_dir);
-    let files: Vec<(String, String)> = files
+    // The innermost ones first, because only an empty folder can be deleted
+    let folders_in = |parent: &str| {
+        let mut paths: Vec<String> = folders
+            .iter()
+            .map(|entry| format!("{}/{}", parent, entry.path))
+            .collect();
+        paths.push(parent.to_string());
+        paths.sort_by_key(|path| std::cmp::Reverse(path.len()));
+        paths
+    };
+    let mut files: Vec<(String, String)> = files
         .into_iter()
         .map(|entry| {
             (
@@ -3386,31 +3420,24 @@ pub async fn rename_gallery_folder(
             )
         })
         .collect();
+    // These say who may see a folder. Copy them first and delete them last, so
+    // that a rename that stops halfway doesn't open a private folder.
+    files.sort_by_key(|(old, _)| !is_folder_file(old));
 
     // Delete nothing until everything is in the new folder
     for (index, (old, new)) in files.iter().enumerate() {
         if let Err(e) = storage.copy(old, new).await {
-            for (_, copied) in &files[..index] {
-                let _ = storage.delete(copied).await;
+            let copied = files[..index].iter().map(|(_, new)| new.as_str());
+            delete_folder_contents(storage, copied.rev()).await;
+            for folder in &folders_in(&new_path) {
+                let _ = storage.delete_directory(folder).await;
             }
             return Err(failed(e));
         }
     }
-    let mut not_deleted = Vec::new();
-    for (old, _) in &files {
-        if let Err(e) = storage.delete(old).await {
-            tracing::warn!("Failed to delete {} after a rename: {}", old, e);
-            not_deleted.push(old.as_str());
-        }
-    }
-    let mut old_folders: Vec<String> = folders
-        .iter()
-        .map(|entry| format!("{}/{}", folder_path, entry.path))
-        .collect();
-    old_folders.push(folder_path.clone());
-    // A folder has to be empty, so start with the innermost ones
-    old_folders.sort_by_key(|folder| std::cmp::Reverse(folder.len()));
-    for folder in &old_folders {
+    let old_files = files.iter().map(|(old, _)| old.as_str());
+    let not_deleted = delete_folder_contents(storage, old_files.rev()).await;
+    for folder in &folders_in(&folder_path) {
         let _ = storage.delete_directory(folder).await;
         gallery_obj.remove_folder_preview(folder).await;
     }
@@ -3455,13 +3482,15 @@ pub async fn rename_gallery_folder_resolved(
     Json(request): Json<RenameFolderRequest>,
 ) -> Result<Json<RenameFolderResponse>, AdminError> {
     let site = app_state.site.name.clone();
-    rename_gallery_folder(
+    // Finish even if the client is gone
+    tokio::spawn(rename_gallery_folder(
         ResolvedState(app_state),
         admin,
         Path((site, gallery, folder_path)),
         Json(request),
-    )
+    ))
     .await
+    .map_err(|e| AdminError::Internal(format!("Failed to rename folder: {}", e)))?
 }
 
 /// Move images from one folder to another

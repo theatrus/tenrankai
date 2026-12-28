@@ -1823,6 +1823,58 @@ async fn test_a_renamed_folder_takes_only_its_own_files_along() {
     assert_eq!(content("taken/c.jpg"), "in another folder");
 }
 
+/// Whatever a rename leaves behind must stay as private as it was
+#[cfg(unix)]
+#[tokio::test]
+async fn test_a_failed_folder_rename_keeps_the_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    let site_dir = temp_dir.path().join("config.d/sites/test");
+    std::fs::create_dir_all(&site_dir).unwrap();
+    std::fs::write(site_dir.join("site.toml"), "").unwrap();
+    config.config_storage = Some(temp_dir.path().join("config.d").display().to_string());
+
+    let photos = temp_dir.path().join("photos");
+    let private = "+++\n[permissions]\npublic_role = \"none\"\n+++\n";
+    for file in ["trip/_folder.md", "trip/a.jpg", "trip/day/b.jpg"] {
+        let path = photos.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, private).unwrap();
+    }
+    let mode = |file: &str, mode: u32| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(photos.join(file), mode).unwrap();
+    };
+    mode("trip/a.jpg", 0o000);
+    if std::fs::read(photos.join("trip/a.jpg")).is_ok() {
+        return; // as root, nothing fails
+    }
+    let server = TestServer::new(create_app(config, None).await);
+    let rename = async || {
+        server
+            .post("/_admin/api/galleries/main/folders/trip/rename")
+            .add_header(header::COOKIE, admin_cookie())
+            .json(&serde_json::json!({"new_name": "holiday"}))
+            .await
+            .status_code()
+    };
+    let exists = |file: &str| photos.join(file).exists();
+
+    assert_eq!(rename().await, 500);
+    assert!(exists("trip/_folder.md") && exists("trip/a.jpg") && exists("trip/day/b.jpg"));
+    assert!(!exists("holiday"));
+
+    mode("trip/a.jpg", 0o644);
+    mode("trip/day", 0o555);
+    assert_eq!(rename().await, 500);
+    mode("trip/day", 0o755);
+    assert!(exists("trip/day/b.jpg") && exists("trip/_folder.md"));
+    assert!(!exists("trip/a.jpg"));
+    assert!(exists("holiday/_folder.md") && exists("holiday/a.jpg"));
+}
+
 #[tokio::test]
 async fn test_renamed_images_have_a_new_address_and_stay_hidden() {
     for indexing in [ImageIndexingMode::Filename, ImageIndexingMode::UniqueId] {
