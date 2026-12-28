@@ -1290,8 +1290,11 @@ impl Gallery {
 
         self.set_folder_hide_faces(new_cache.iter());
 
+        let new_images = self.images_not_cached_yet(&new_cache).await;
+
         // Replace entire folder cache
         self.folder_cache.replace_all(new_cache.clone()).await;
+        self.new_images.add(new_images);
 
         // Rebuild image index from the collected image paths
         let all_image_paths: Vec<String> = folder_children
@@ -1316,6 +1319,33 @@ impl Gallery {
         );
 
         Ok(())
+    }
+
+    /// The images shown in these folders that the folder cache doesn't have.
+    /// None when it is empty, since the server has just started then.
+    async fn images_not_cached_yet(
+        &self,
+        folders: &std::collections::HashMap<String, super::CachedFolderMetadata>,
+    ) -> Vec<String> {
+        let cached = self.folder_cache.read_all().await;
+        if cached.is_empty() {
+            return Vec::new();
+        }
+        let known: std::collections::HashSet<&String> =
+            cached.values().flat_map(|folder| &folder.images).collect();
+        folders
+            .values()
+            .flat_map(|folder| {
+                let hides = folder.metadata.as_ref().map(|m| &m.config);
+                folder
+                    .image_groups
+                    .iter()
+                    .map(|group| &group.primary_path)
+                    .filter(move |path| !hides.is_some_and(|config| config.hides(path)))
+            })
+            .filter(|path| !known.contains(path))
+            .cloned()
+            .collect()
     }
 
     /// Legacy alias for refresh_folder_cache

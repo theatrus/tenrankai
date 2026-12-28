@@ -44,6 +44,10 @@ pub struct RootConfig {
     #[serde(default)]
     pub openai: Option<openai::OpenAIConfig>,
 
+    /// Keywords from a model that runs in the server (shared across all sites)
+    #[serde(default)]
+    pub image_tagger: Option<crate::image_analyzer::ImageTaggerConfig>,
+
     /// Cache generation queue configuration
     #[serde(default)]
     pub cache_queue: Option<CacheQueueConfig>,
@@ -61,6 +65,7 @@ impl From<RootConfig> for super::types::Config {
             app: config.app,
             email: config.email,
             openai: config.openai,
+            image_tagger: config.image_tagger,
             cache_queue: config.cache_queue,
             astro: config.astro,
         }
@@ -94,6 +99,7 @@ mod tests {
             },
             email: None,
             openai: None,
+            image_tagger: None,
             cache_queue: None,
             astro: None,
         };

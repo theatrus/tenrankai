@@ -1,9 +1,9 @@
 use crate::Config;
 use crate::config::ConfigStorageLoader;
 use crate::gallery::Gallery;
-use crate::openai::{ImageContext, LocationContext, OpenAIClient, OpenAIError};
+use crate::image_analyzer::{AnalysisError, ImageAnalyzer};
+use crate::openai::{ImageContext, LocationContext};
 use crate::storage;
-use base64::{Engine as _, engine::general_purpose};
 use std::sync::Arc;
 use tenrankai_config_storage::{ConfigStorageUrl, create_config_storage};
 use tracing::{debug, info, warn};
@@ -18,10 +18,9 @@ pub async fn handle_analyze_command(
     force: bool,
     dry_run: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // Check if OpenAI is configured
-    let openai_config = config
-        .openai
-        .ok_or("OpenAI not configured. Add [openai] section to config.toml with api_key.")?;
+    let analyzer = ImageAnalyzer::from_config(&config).ok_or(
+        "Image analysis is not configured. Add an [image_tagger] section, or an [openai] section with api_key, to config.toml.",
+    )?;
 
     // Load gallery config from ConfigStorage
     let config_storage_url = config.app.config_storage.ok_or(
@@ -56,13 +55,6 @@ pub async fn handle_analyze_command(
         cache_storage,
     ));
 
-    // Create OpenAI client (unless dry run)
-    let client = if !dry_run {
-        Some(OpenAIClient::new(openai_config)?)
-    } else {
-        None
-    };
-
     // Get list of images to analyze (uses gallery's storage-backed metadata)
     let images = collect_images_to_analyze(&gallery, folder.as_deref(), limit, force).await?;
 
@@ -85,17 +77,19 @@ pub async fn handle_analyze_command(
         return Ok(());
     }
 
-    let client = client.unwrap();
+    analyzer.prepare().await?;
     let mut success_count = 0;
     let mut error_count = 0;
 
     for (i, relative_path) in images.iter().enumerate() {
         println!("[{}/{}] Analyzing: {}", i + 1, images.len(), relative_path);
 
-        match analyze_single_image(&client, &gallery, relative_path).await {
+        match analyze_single_image(&analyzer, &gallery, relative_path).await {
             Ok(result) => {
                 println!("  Keywords: {}", result.keywords.join(", "));
-                println!("  Alt-text: {}", truncate_string(&result.alt_text, 80));
+                if !result.alt_text.is_empty() {
+                    println!("  Alt-text: {}", truncate_string(&result.alt_text, 80));
+                }
                 success_count += 1;
             }
             Err(e) => {
@@ -103,14 +97,15 @@ pub async fn handle_analyze_command(
                 error_count += 1;
 
                 // If rate limited, wait and potentially retry
-                if let Some(OpenAIError::RateLimited { retry_after_ms }) =
-                    e.downcast_ref::<OpenAIError>()
+                if let Some(retry_after_ms) = e
+                    .downcast_ref::<AnalysisError>()
+                    .and_then(AnalysisError::retry_after_ms)
                 {
                     warn!(
                         "Rate limited, waiting {}ms before continuing...",
                         retry_after_ms
                     );
-                    tokio::time::sleep(std::time::Duration::from_millis(*retry_after_ms)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(retry_after_ms)).await;
                 }
             }
         }
@@ -199,23 +194,17 @@ async fn collect_images_recursive(
 
 /// Analyze a single image and save the results
 async fn analyze_single_image(
-    client: &OpenAIClient,
+    analyzer: &ImageAnalyzer,
     gallery: &Gallery,
     relative_path: &str,
 ) -> Result<crate::openai::ImageAnalysisResult, Box<dyn std::error::Error>> {
     // Get or generate a medium-sized version of the image for API efficiency
     let image_data = get_image_for_analysis(gallery, relative_path).await?;
 
-    // Encode as base64
-    let base64_image = general_purpose::STANDARD.encode(&image_data);
-
     // Build context from available metadata
     let context = build_image_context(gallery, relative_path).await;
 
-    // Call OpenAI API with context
-    let result = client
-        .analyze_image_data_with_context(&base64_image, relative_path, context)
-        .await?;
+    let result = analyzer.analyze(image_data, relative_path, context).await?;
 
     // Use canonical path so all versions share metadata
     let canonical_path = crate::gallery::grouping::canonical_metadata_path(relative_path);

@@ -505,6 +505,13 @@ impl Gallery {
             debug!("Using cached medium image for analysis");
             return Ok(self.cache_storage.read(&filename).await?.to_vec());
         }
+        // The models can't read RAW, HEIC and AVIF files.
+        let is_common = super::grouping::get_extension(path).is_some_and(|extension| {
+            ["jpg", "jpeg", "png", "webp"].contains(&extension.to_lowercase().as_str())
+        });
+        if !is_common {
+            return self.uncovered_jpeg(path).await;
+        }
         debug!("Using original image for analysis");
         Ok(self.source_storage.read(path).await?.to_vec())
     }

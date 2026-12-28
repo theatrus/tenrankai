@@ -486,7 +486,7 @@ mod tests {
             site: Arc::new(site),
             site_manager: None,
             email_provider: Some(outbox.clone()),
-            openai_client: None,
+            image_analyzer: None,
             cache_queue: None,
             astro: None,
         };

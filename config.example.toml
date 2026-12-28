@@ -96,6 +96,23 @@ config_storage = "config.d"
 # model = "gpt-4o"  # Default model for image analysis
 
 # =============================================================================
+# Optional: Image Tagger
+# =============================================================================
+# Finds keywords for images with a model that runs in the server (RAM++), so
+# no image leaves it. It writes no alt-text. The server downloads the model
+# (0.9 GB) when it starts for the first time, and needs about 1.5 GB of memory
+# while it tags images. If this section is there, [openai] is not used.
+#
+# [image_tagger]
+# model_directory = "cache/image-tagger"
+# threads = 2           # CPU threads, for one image at a time
+# max_tags = 15         # Most keywords for one image
+# ignore_tags = ["person", "stand"]
+# enable_background_analysis = true  # Tag all images, and new ones later on
+# background_interval_minutes = 15
+# background_batch_size = 500
+
+# =============================================================================
 # Optional: Cache Generation Queue
 # =============================================================================
 # Background processing for cache generation after move/copy operations.

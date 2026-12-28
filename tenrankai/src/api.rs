@@ -1575,18 +1575,18 @@ pub struct AnalyzeFolderResponse {
     pub errors: usize,
 }
 
-/// Analyze a single image using OpenAI Vision API
+/// Analyze a single image
 pub async fn analyze_image_handler(
     ResolvedState(app_state): ResolvedState,
     Path((gallery_name, image_path)): Path<(String, String)>,
     auth: crate::login::OptionalAuth,
 ) -> impl IntoResponse {
-    // Check if OpenAI is configured
-    let openai_client = match &app_state.openai_client {
-        Some(client) => client.clone(),
+    let analyzer = match &app_state.image_analyzer {
+        Some(analyzer) => analyzer.clone(),
         None => {
-            let mut response = ApiResponse::BadRequest
-                .with_message("OpenAI is not configured. Add [openai] section to config.toml.");
+            let mut response = ApiResponse::BadRequest.with_message(
+                "Image analysis is not configured. Add an [image_tagger] or [openai] section to config.toml.",
+            );
             response.headers_mut().extend(no_cache_headers());
             return response;
         }
@@ -1674,20 +1674,13 @@ pub async fn analyze_image_handler(
         }
     };
 
-    // Encode as base64
-    let base64_image = general_purpose::STANDARD.encode(&image_data);
-
     // Build context from available metadata
     let context = build_image_context(gallery, &resolved_path).await;
 
-    // Call OpenAI API with context
-    let result = match openai_client
-        .analyze_image_data_with_context(&base64_image, &resolved_path, context)
-        .await
-    {
+    let result = match analyzer.analyze(image_data, &resolved_path, context).await {
         Ok(result) => result,
         Err(e) => {
-            error!("OpenAI analysis failed: {}", e);
+            error!("Image analysis failed: {}", e);
             let mut response =
                 ApiResponse::InternalServerError.with_message(&format!("Analysis failed: {}", e));
             response.headers_mut().extend(no_cache_headers());
@@ -1826,19 +1819,19 @@ fn default_analyze_limit() -> usize {
     10
 }
 
-/// Analyze multiple images in a folder using OpenAI Vision API
+/// Analyze multiple images in a folder
 pub async fn analyze_folder_handler(
     ResolvedState(app_state): ResolvedState,
     Path((gallery_name, folder_path)): Path<(String, String)>,
     auth: crate::login::OptionalAuth,
     Json(request): Json<AnalyzeFolderRequest>,
 ) -> impl IntoResponse {
-    // Check if OpenAI is configured
-    let openai_client = match &app_state.openai_client {
-        Some(client) => client.clone(),
+    let analyzer = match &app_state.image_analyzer {
+        Some(analyzer) => analyzer.clone(),
         None => {
-            let mut response = ApiResponse::BadRequest
-                .with_message("OpenAI is not configured. Add [openai] section to config.toml.");
+            let mut response = ApiResponse::BadRequest.with_message(
+                "Image analysis is not configured. Add an [image_tagger] or [openai] section to config.toml.",
+            );
             response.headers_mut().extend(no_cache_headers());
             return response;
         }
@@ -1945,28 +1938,18 @@ pub async fn analyze_folder_handler(
             }
         };
 
-        // Encode as base64
-        let base64_image = general_purpose::STANDARD.encode(&image_data);
-
         // Build context from available metadata
         let context = build_image_context(gallery, &relative_path).await;
 
-        // Call OpenAI API with context
-        let result = match openai_client
-            .analyze_image_data_with_context(&base64_image, &relative_path, context)
-            .await
-        {
+        let result = match analyzer.analyze(image_data, &relative_path, context).await {
             Ok(result) => result,
             Err(e) => {
-                error!("OpenAI analysis failed for {}: {}", relative_path, e);
+                error!("Image analysis failed for {}: {}", relative_path, e);
                 errors += 1;
 
                 // If rate limited, stop processing
-                if matches!(
-                    e,
-                    crate::openai::OpenAIError::RateLimited { retry_after_ms: _ }
-                ) {
-                    info!("Rate limited by OpenAI, stopping folder analysis");
+                if e.retry_after_ms().is_some() {
+                    info!("Rate limited, stopping folder analysis");
                     skipped = total - analyzed - errors;
                     break;
                 }
@@ -2534,7 +2517,7 @@ roles = ["viewer"]
             site: Arc::new(site),
             site_manager: None,
             email_provider: None,
-            openai_client: None,
+            image_analyzer: None,
             cache_queue: None,
         };
 
@@ -2571,7 +2554,7 @@ roles = ["viewer"]
                 .await
                 .unwrap();
                 let gallery = Arc::new(gallery(source.path(), cache.path(), indexing).await);
-                app_state.openai_client = Some(Arc::new(test_client().await));
+                app_state.image_analyzer = Some(Arc::new(test_client().await));
                 Arc::get_mut(&mut app_state.site)
                     .unwrap()
                     .resources
