@@ -1,24 +1,8 @@
+use bytes::Bytes;
 use image::{DynamicImage, ImageBuffer, Rgba};
-use std::path::{Path, PathBuf};
 
-fn load_image_with_avif_support(
-    path: &Path,
-) -> Result<DynamicImage, Box<dyn std::error::Error + Send + Sync>> {
-    let data = std::fs::read(path)?;
-    #[cfg(feature = "avif")]
-    if tenrankai_image::is_avif_format(&data) {
-        let (img, _info) =
-            crate::gallery::image_processing::formats::avif::read_avif_info_from_bytes(&data)?;
-        return Ok(img);
-    }
-    Ok(tenrankai_image::decode_oriented(&data)?)
-}
-
-/// Creates a composite preview image from multiple gallery items in a 2x2 grid
-pub fn create_composite_preview(
-    source_directory: PathBuf,
-    images: Vec<crate::gallery::GalleryItem>,
-) -> Result<DynamicImage, Box<dyn std::error::Error + Send + Sync>> {
+/// Creates a composite preview image from up to four images in a 2x2 grid
+pub fn create_composite_preview(images: &[Bytes]) -> DynamicImage {
     let grid_size: usize = 2;
     let cell_size: u32 = 600;
     let padding: u32 = 10;
@@ -29,15 +13,8 @@ pub fn create_composite_preview(
         ImageBuffer::from_pixel(total_size, total_size, Rgba([255u8, 255u8, 255u8, 255u8]));
 
     // Load and place images
-    for (idx, image_item) in images.iter().enumerate() {
-        if idx >= grid_size * grid_size {
-            break;
-        }
-
-        // Use file_path if available, otherwise fall back to path (for backwards compatibility)
-        let relative_path = image_item.file_path.as_ref().unwrap_or(&image_item.path);
-        let image_path = source_directory.join(relative_path);
-        match load_image_with_avif_support(&image_path) {
+    for (idx, image) in images.iter().take(grid_size * grid_size).enumerate() {
+        match tenrankai_image::decode_oriented(image) {
             Ok(img) => {
                 // Calculate position in grid
                 let row = idx / grid_size;
@@ -53,7 +30,7 @@ pub fn create_composite_preview(
                 image::imageops::overlay(&mut composite, &resized, x as i64, y as i64);
             }
             Err(e) => {
-                tracing::warn!("Failed to load image {:?}: {}", image_path, e);
+                tracing::warn!("Failed to read an image for a folder preview: {}", e);
             }
         }
     }
@@ -63,7 +40,7 @@ pub fn create_composite_preview(
 
     // Convert to RGB for better compatibility (JPEG doesn't support alpha)
     let rgb_image = DynamicImage::ImageRgba8(bordered).to_rgb8();
-    Ok(DynamicImage::ImageRgb8(rgb_image))
+    DynamicImage::ImageRgb8(rgb_image)
 }
 
 /// Adds a border around an image with the specified width and color
@@ -86,36 +63,8 @@ pub fn add_border(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gallery::GalleryItem;
-    use image::GenericImageView;
-    use tempfile::TempDir;
-
-    fn create_test_image(width: u32, height: u32, color: Rgba<u8>) -> DynamicImage {
-        let img = ImageBuffer::from_pixel(width, height, color);
-        DynamicImage::ImageRgba8(img)
-    }
-
-    fn create_test_gallery_item(name: &str, path: &str) -> GalleryItem {
-        GalleryItem {
-            media_kind: "image",
-            video: None,
-            label: name.to_string(),
-            display_name: None,
-            description: None,
-            path: path.to_string(),
-            file_path: Some(path.to_string()), // In tests, path is the actual file path
-            parent_path: None,
-            is_directory: false,
-            thumbnail_url: Some(format!("/gallery/_image/{}/thumbnail", path)),
-            gallery_url: Some(format!("/gallery/_image/{}/gallery", path)),
-            preview_images: None,
-            item_count: None,
-            dimensions: Some((800, 600)),
-            capture_date: None,
-            is_new: false,
-            user_metadata: None,
-        }
-    }
+    use image::{GenericImageView, ImageFormat};
+    use std::io::Cursor;
 
     #[test]
     fn test_add_border() {
@@ -140,101 +89,30 @@ mod tests {
     }
 
     #[test]
-    fn test_create_composite_preview_with_test_images() {
-        // Create a temporary directory for test images
-        let temp_dir = TempDir::new().unwrap();
-        let source_dir = temp_dir.path().to_path_buf();
+    fn test_create_composite_preview() {
+        let red = Rgba([255, 0, 0, 255]);
+        let blue = Rgba([0, 0, 255, 255]);
+        let white = Rgba([255, 255, 255, 255]);
+        let png = |color| {
+            let mut data = Cursor::new(Vec::new());
+            ImageBuffer::from_pixel(800, 600, color)
+                .write_to(&mut data, ImageFormat::Png)
+                .unwrap();
+            Bytes::from(data.into_inner())
+        };
+        let broken = Bytes::from_static(b"not an image");
 
-        // Create and save test images
-        let test_images = vec![
-            ("red.png", Rgba([255, 0, 0, 255])),
-            ("green.png", Rgba([0, 255, 0, 255])),
-            ("blue.png", Rgba([0, 0, 255, 255])),
-            ("yellow.png", Rgba([255, 255, 0, 255])),
-        ];
-
-        let mut gallery_items = Vec::new();
-
-        for (filename, color) in &test_images {
-            let img = create_test_image(800, 600, *color);
-            let path = source_dir.join(filename);
-            img.save(&path).unwrap();
-
-            gallery_items.push(create_test_gallery_item(filename, filename));
+        for (images, colors) in [
+            (vec![], [white; 4]),
+            (vec![png(red), png(blue)], [red, blue, white, white]),
+            (vec![png(red), broken, png(blue)], [red, white, blue, white]),
+            (vec![png(red); 5], [red; 4]),
+        ] {
+            let composite = create_composite_preview(&images);
+            // 2x2 grid of 600px cells + 10px padding + 2px border
+            assert_eq!(composite.dimensions(), (1214, 1214));
+            let cells = [(300, 300), (900, 300), (300, 900), (900, 900)];
+            assert_eq!(cells.map(|(x, y)| composite.get_pixel(x, y)), colors);
         }
-
-        // Create composite
-        let result = create_composite_preview(source_dir, gallery_items);
-        assert!(result.is_ok());
-
-        let composite = result.unwrap();
-
-        // Check dimensions (2x2 grid of 600px cells + 10px padding + 2px border)
-        assert_eq!(composite.dimensions(), (1214, 1214));
-    }
-
-    #[test]
-    fn test_create_composite_preview_with_fewer_images() {
-        let temp_dir = TempDir::new().unwrap();
-        let source_dir = temp_dir.path().to_path_buf();
-
-        // Create only 2 test images
-        let test_images = vec![
-            ("image1.png", Rgba([255, 0, 0, 255])),
-            ("image2.png", Rgba([0, 255, 0, 255])),
-        ];
-
-        let mut gallery_items = Vec::new();
-
-        for (filename, color) in &test_images {
-            let img = create_test_image(800, 600, *color);
-            let path = source_dir.join(filename);
-            img.save(&path).unwrap();
-
-            gallery_items.push(create_test_gallery_item(filename, filename));
-        }
-
-        // Create composite with only 2 images
-        let result = create_composite_preview(source_dir, gallery_items);
-        assert!(result.is_ok());
-
-        let composite = result.unwrap();
-
-        // Should still create full-size composite
-        assert_eq!(composite.dimensions(), (1214, 1214));
-    }
-
-    #[test]
-    fn test_create_composite_preview_empty() {
-        let temp_dir = TempDir::new().unwrap();
-        let source_dir = temp_dir.path().to_path_buf();
-
-        // Create composite with no images
-        let result = create_composite_preview(source_dir, Vec::new());
-        assert!(result.is_ok());
-
-        let composite = result.unwrap();
-
-        // Should still create full-size composite (white background)
-        assert_eq!(composite.dimensions(), (1214, 1214));
-    }
-
-    #[test]
-    fn test_create_composite_preview_missing_images() {
-        let temp_dir = TempDir::new().unwrap();
-        let source_dir = temp_dir.path().to_path_buf();
-
-        // Create gallery items that reference non-existent files
-        let gallery_items = vec![
-            create_test_gallery_item("missing1.png", "missing1.png"),
-            create_test_gallery_item("missing2.png", "missing2.png"),
-        ];
-
-        // Should still succeed even with missing images
-        let result = create_composite_preview(source_dir, gallery_items);
-        assert!(result.is_ok());
-
-        let composite = result.unwrap();
-        assert_eq!(composite.dimensions(), (1214, 1214));
     }
 }

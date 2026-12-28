@@ -278,9 +278,8 @@ pub async fn gallery_composite_preview_handler_for_named(
     })?;
 
     // Take up to 4 images for a 2x2 grid
-    let scratch = tempfile::tempdir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut preview_images = Vec::new();
-    for mut item in images {
+    for item in images {
         if preview_images.len() == 4 {
             break;
         }
@@ -308,26 +307,14 @@ pub async fn gallery_composite_preview_handler_for_named(
                 .read(&key)
                 .await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let local = scratch.path().join(format!("{}.jpg", preview_images.len()));
-            tokio::fs::write(&local, poster)
-                .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            item.file_path = Some(local.display().to_string());
-        } else if gallery.hides_faces(path) {
-            let covered = match gallery.covered_jpeg(path, "gallery").await {
-                Ok(covered) => covered,
-                Err(e) => {
-                    debug!("Leaving {} out of a folder preview: {}", path, e);
-                    continue;
-                }
-            };
-            let local = scratch.path().join(format!("{}.jpg", preview_images.len()));
-            tokio::fs::write(&local, covered)
-                .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            item.file_path = Some(local.display().to_string());
+            preview_images.push(poster);
+        } else {
+            match gallery.covered_jpeg(path, "medium").await {
+                Ok(image) => preview_images.push(image),
+                Err(crate::gallery::GalleryError::FacesNotChecked) => {}
+                Err(e) => tracing::warn!("Leaving {} out of a folder preview: {}", path, e),
+            }
         }
-        preview_images.push(item);
     }
 
     if preview_images.is_empty() {
@@ -335,18 +322,11 @@ pub async fn gallery_composite_preview_handler_for_named(
     }
 
     // Create composite image in a blocking task
-    let source_dir = gallery.source_directory().to_path_buf();
-    let composite_result = tokio::task::spawn_blocking(move || {
-        let _scratch = scratch;
-        crate::composite::create_composite_preview(source_dir, preview_images)
+    let composite_image = tokio::task::spawn_blocking(move || {
+        crate::composite::create_composite_preview(&preview_images)
     })
     .await
     .map_err(|e| {
-        tracing::error!("Failed to spawn blocking task: {}", e);
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-
-    let composite_image = composite_result.map_err(|e| {
         tracing::error!("Failed to create composite preview: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
@@ -2595,6 +2575,44 @@ roles = ["viewer"]
                 assert!(metadata.unwrap().unwrap().has_ai_analysis());
                 assert!(!album.join("photo_v2.toml").exists());
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn composite_reads_images_from_the_storage() {
+        let (mut app_state, _temp_dir) = create_test_app_state().await;
+        let source = TempDir::new().unwrap();
+        let cache = TempDir::new().unwrap();
+        for name in ["1.jpg", "2.jpg"] {
+            image::RgbImage::from_pixel(100, 100, image::Rgb([255, 0, 0]))
+                .save(source.path().join(name))
+                .unwrap();
+        }
+        let indexing = crate::config::ImageIndexingMode::Filename;
+        let mut gallery =
+            crate::openai::background::tests::gallery(source.path(), cache.path(), indexing).await;
+        // As in a gallery in S3, which has no directory
+        gallery.source_path = std::path::PathBuf::new();
+        Arc::get_mut(&mut app_state.site)
+            .unwrap()
+            .resources
+            .galleries = Arc::new(HashMap::from([("test".to_string(), Arc::new(gallery))]));
+
+        let response = gallery_composite_preview_handler_for_named(
+            ResolvedState(app_state),
+            Path(("test".to_string(), "_root".to_string())),
+            HeaderMap::new(),
+            crate::login::OptionalAuth::new(None),
+        )
+        .await
+        .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let composite = image::load_from_memory(&body).unwrap().to_rgb8();
+        for x in [300, 900] {
+            let [red, green, blue] = composite.get_pixel(x, 300).0;
+            assert!(red > 200 && green < 60 && blue < 60);
         }
     }
 
