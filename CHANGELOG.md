@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read roles without a `name`: the key of their table is their name.
 - Serve only images and videos at image addresses, and give an error when an image can't be resized.
 - Read an image again on a rescan only when it or a sidecar has changed. An image with a sidecar newer than itself was read in full on every rescan.
+- Resize images with `fast_image_resize`, which is about ten times faster and needs less memory: about 700 MB less for the tiles of a 93-megapixel image.
 - Update the Cargo and npm dependencies to their latest versions, including webauthn-rs 0.6, seiza 0.73 and resvg 0.51.
 - Build with Rust 1.101.0.
 - Analyze each image once, also with `image_indexing = "unique_id"` or `"sequence"` and for versions of an image. This goes for the "analyze" buttons too. `analyze-images` and `clear-analysis` work again, and `analyze-images` leaves out videos.
