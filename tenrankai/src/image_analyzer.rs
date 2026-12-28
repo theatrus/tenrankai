@@ -137,7 +137,7 @@ pub enum AnalysisError {
     OpenAI(#[from] OpenAIError),
     #[error(transparent)]
     Tagger(#[from] TaggerError),
-    #[error("The image tagger is still getting its model")]
+    #[error("The image tagger doesn't have its model yet. The server's log says why")]
     NotReady,
     #[error("Can't read the image: {0}")]
     Image(#[from] image::ImageError),
