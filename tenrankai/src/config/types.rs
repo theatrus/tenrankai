@@ -246,6 +246,10 @@ pub struct GallerySystemConfig {
     /// Let people search the images in the gallery (default: false)
     #[serde(default)]
     pub search: bool,
+    /// Show RAW files that have no other image, with the preview inside them
+    /// (default: false)
+    #[serde(default)]
+    pub show_raw: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

@@ -595,6 +595,7 @@ mod tests {
             find_duplicates: false,
             hide_faces: None,
             search: false,
+            show_raw: false,
         }
     }
 

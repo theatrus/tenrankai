@@ -60,7 +60,7 @@ pub async fn rename_gallery_image(
     if let Some(queue) = app_state.cache_queue() {
         for (_, new) in &renamed.files {
             let extension = new.rsplit('.').next().unwrap_or_default();
-            if !is_raw_extension(extension) {
+            if !is_raw_extension(extension) || gallery.shows_raw(new).await {
                 let _ = queue
                     .submit(CacheGenerationRequest::new(
                         &app_state.site.name,

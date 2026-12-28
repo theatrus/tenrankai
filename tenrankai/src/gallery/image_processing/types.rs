@@ -114,6 +114,10 @@ impl LoadedImage {
         relative_path: &str,
         handle: &Handle,
     ) -> Result<Self, GalleryError> {
+        if crate::gallery::raw_preview::is_raw(relative_path) {
+            return crate::gallery::raw_preview::load(storage, relative_path, handle);
+        }
+
         // Use FullFetch strategy since we need the entire image
         let reader = PreloadedReader::open(storage, relative_path, handle)?;
         let data = reader.into_bytes();
@@ -125,6 +129,13 @@ impl LoadedImage {
     ///
     /// This is useful when the image data is already in memory (e.g., from storage).
     pub fn load_from_bytes(data: &[u8], source_path_hint: &str) -> Result<Self, GalleryError> {
+        if crate::gallery::raw_preview::is_raw(source_path_hint) {
+            return crate::gallery::raw_preview::load_from_bytes(data, source_path_hint);
+        }
+        Self::decode(data, source_path_hint)
+    }
+
+    pub(crate) fn decode(data: &[u8], source_path_hint: &str) -> Result<Self, GalleryError> {
         #[cfg(feature = "avif")]
         if tenrankai_image::is_avif_format(data) {
             return Self::load_avif_from_bytes(data, source_path_hint);

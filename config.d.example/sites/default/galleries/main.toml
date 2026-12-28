@@ -63,6 +63,12 @@ max_per_folder = 3
 # in the source directory.
 # find_duplicates = true
 
+# Optional: show RAW files (ARW, CR2, CRW and DNG) that have no image with the
+# same name in their folder. They appear with the JPEG preview that the camera
+# or the RAW converter put inside them, so without later edits. Everyone who may
+# view the folder sees them; downloading the file needs can_download_raw.
+# show_raw = true
+
 # Optional: let people search the gallery, with a search box on its pages. It
 # finds images by tag, AI keyword, caption, folder title and, with
 # image_indexing = "filename", file name. People only find what they may see.

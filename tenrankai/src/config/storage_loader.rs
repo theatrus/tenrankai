@@ -321,6 +321,7 @@ impl ConfigStorageLoader {
             find_duplicates: stored.find_duplicates,
             hide_faces: stored.hide_faces,
             search: stored.search,
+            show_raw: stored.show_raw,
         })
     }
 

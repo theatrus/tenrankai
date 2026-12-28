@@ -1175,6 +1175,7 @@ pub async fn list_site_galleries(
                 allow_video_embedding: config.allow_video_embedding,
                 find_duplicates: config.find_duplicates,
                 search: config.search,
+                show_raw: config.show_raw,
                 video: config.video.clone(),
                 name,
                 url_prefix: config.url_prefix,
@@ -1225,6 +1226,7 @@ pub async fn get_site_gallery(
         allow_video_embedding: config.allow_video_embedding,
         find_duplicates: config.find_duplicates,
         search: config.search,
+        show_raw: config.show_raw,
         video: config.video.clone(),
         name,
         url_prefix: config.url_prefix,
@@ -1466,6 +1468,7 @@ async fn save_gallery_config(
             find_duplicates: request.find_duplicates.unwrap_or(existing.find_duplicates),
             hide_faces: request.hide_faces.clone().unwrap_or(existing.hide_faces),
             search: request.search.unwrap_or(existing.search),
+            show_raw: request.show_raw.unwrap_or(existing.show_raw),
         }
     } else if let Some(proto) = prototype_config {
         // New gallery - use prototype config as template
@@ -1509,6 +1512,7 @@ async fn save_gallery_config(
             find_duplicates: request.find_duplicates.unwrap_or(proto.find_duplicates),
             hide_faces: request.hide_faces.clone().unwrap_or(proto.hide_faces),
             search: request.search.unwrap_or(proto.search),
+            show_raw: request.show_raw.unwrap_or(proto.show_raw),
         }
     } else {
         // New gallery - use hardcoded defaults (no prototype available)
@@ -1557,6 +1561,7 @@ async fn save_gallery_config(
             find_duplicates: request.find_duplicates.unwrap_or(false),
             hide_faces: request.hide_faces.clone().flatten(),
             search: request.search.unwrap_or(false),
+            show_raw: request.show_raw.unwrap_or(false),
         }
     };
 
@@ -1575,6 +1580,7 @@ async fn save_gallery_config(
         allow_video_embedding: stored_config.allow_video_embedding,
         find_duplicates: stored_config.find_duplicates,
         search: stored_config.search,
+        show_raw: stored_config.show_raw,
         video: stored_config.video.clone(),
         name: name.to_string(),
         url_prefix: request.url_prefix,
@@ -3442,7 +3448,10 @@ pub async fn rename_gallery_folder(
         gallery_obj.remove_folder_preview(folder).await;
     }
 
-    for (old, new) in files.iter().filter(|(old, _)| gallery_obj.is_media(old)) {
+    for (old, new) in &files {
+        if !gallery_obj.is_media(old) && !gallery_obj.shows_raw(old).await {
+            continue;
+        }
         if let Some(cache_queue) = app_state.cache_queue() {
             let _ = cache_queue
                 .submit_cleanup(CacheCleanupRequest::new(&site, &gallery, old))

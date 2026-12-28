@@ -181,7 +181,10 @@ impl Gallery {
                                 )
                                 .await;
                         }
-                        Err(e) if self.hides_faces(relative_path) => {
+                        Err(e)
+                            if self.hides_faces(relative_path)
+                                || crate::gallery::raw_preview::is_raw(relative_path) =>
+                        {
                             return self.not_shown(&e, relative_path);
                         }
                         Err(e) => {
@@ -251,7 +254,10 @@ impl Gallery {
                         Err(crate::gallery::GalleryError::StorageError(
                             StorageError::NotFound(_),
                         )) => return ApiResponse::ImageNotFound.into_response(),
-                        Err(e) if self.hides_faces(relative_path) => {
+                        Err(e)
+                            if self.hides_faces(relative_path)
+                                || crate::gallery::raw_preview::is_raw(relative_path) =>
+                        {
                             return self.not_shown(&e, relative_path);
                         }
                         Err(e) => {
@@ -279,7 +285,7 @@ impl Gallery {
 
     fn not_shown(&self, error: &GalleryError, path: &str) -> Response {
         if !matches!(error, GalleryError::FacesNotChecked) {
-            error!("Failed to hide faces in {}: {}", path, error);
+            error!("Failed to show {}: {}", path, error);
         }
         placeholder(error)
     }

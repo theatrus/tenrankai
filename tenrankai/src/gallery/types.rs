@@ -272,7 +272,7 @@ pub struct ImageInfo {
     pub is_primary: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CameraInfo {
     pub camera_make: Option<String>,
     pub camera_model: Option<String>,

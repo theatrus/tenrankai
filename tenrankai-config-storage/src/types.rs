@@ -437,6 +437,10 @@ pub struct StoredGalleryConfig {
     /// Let people search the images in the gallery
     #[serde(default)]
     pub search: bool,
+
+    /// Show RAW files that have no other image, with the preview inside them
+    #[serde(default)]
+    pub show_raw: bool,
 }
 
 /// Image size configuration
