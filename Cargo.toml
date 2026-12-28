@@ -68,6 +68,7 @@ liquid-core = "0.26"
 
 # Image processing
 image = "0.25"
+fast_image_resize = { version = "6.2", features = ["image"] }
 imageproc = "0.27"
 ab_glyph = "0.2"
 resvg = "0.51"

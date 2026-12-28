@@ -62,10 +62,10 @@ impl JpegGainMap {
     }
 
     pub fn resize(&mut self, before: (u32, u32), after: (u32, u32)) {
-        self.image = self.image.resize_exact(
+        self.image = crate::resize_exact(
+            &self.image,
             map_coordinate(after.0, before.0, self.image.width()).max(1),
             map_coordinate(after.1, before.1, self.image.height()).max(1),
-            image::imageops::FilterType::Lanczos3,
         );
     }
 

@@ -239,8 +239,6 @@ impl LoadedImage {
     /// Resize the image preserving aspect ratio
     /// This also resizes any associated gain maps proportionally
     pub fn resize(&mut self, max_width: u32, max_height: u32) -> Result<(), GalleryError> {
-        use image::imageops::FilterType;
-
         let (orig_width, orig_height) = (self.image.width(), self.image.height());
 
         // Don't upscale - if requested dimensions are larger than original, keep original
@@ -249,9 +247,7 @@ impl LoadedImage {
 
         // Only resize if dimensions are different
         if final_width != orig_width || final_height != orig_height {
-            self.image = self
-                .image
-                .resize(final_width, final_height, FilterType::Lanczos3);
+            self.image = tenrankai_image::resize_to_fit(&self.image, final_width, final_height);
 
             if let Some(gain_map) = &mut self.jpeg_gain_map {
                 gain_map.resize(
@@ -284,7 +280,7 @@ impl LoadedImage {
                 );
 
                 let resized_gain_map =
-                    gm_image.resize_exact(new_gm_width, new_gm_height, FilterType::Lanczos3);
+                    tenrankai_image::resize_exact(gm_image, new_gm_width, new_gm_height);
 
                 // Update the gain map info with resized image
                 if let Some(ref mut gm_info_mut) = avif_info.gain_map_info {
@@ -316,7 +312,7 @@ impl LoadedImage {
                 );
 
                 let resized_gain_map =
-                    gm_image.resize_exact(new_gm_width, new_gm_height, FilterType::Lanczos3);
+                    tenrankai_image::resize_exact(gm_image, new_gm_width, new_gm_height);
 
                 // Update the gain map info with resized image
                 if let Some(ref mut gm_info_mut) = heif_info.gain_map_info {
