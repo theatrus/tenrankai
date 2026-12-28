@@ -21,6 +21,11 @@ export interface CopyImagesResponse {
   errors: string[];
 }
 
+export interface RenameImageResponse {
+  success: boolean;
+  path: string;
+}
+
 export interface FolderInfo {
   path: string;
   name: string;
@@ -114,6 +119,13 @@ export const galleryManageApi = {
       'POST',
       `/galleries/${encodeURIComponent(galleryName)}/folders/${encodeURIComponent(folderPath || '_root')}/images/copy`,
       { paths, target_folder: targetFolder }
+    ),
+
+  renameImage: (galleryName: string, path: string, newName: string) =>
+    adminRequest<RenameImageResponse>(
+      'POST',
+      `/galleries/${encodeURIComponent(galleryName)}/images/rename`,
+      { path, new_name: newName }
     ),
 
   listFolders: (site: string, galleryName: string) =>

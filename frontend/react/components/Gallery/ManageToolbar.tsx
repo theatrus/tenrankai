@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { galleryManageApi, FolderInfo } from '../../api/gallery-manage';
+import { RenameModal } from './RenameModal';
 import { SortOrderControl } from './SortOrderControl';
 import type { SortOrder, SortDirection } from '../../types';
 
@@ -35,6 +36,7 @@ interface ManageToolbarProps {
   onDeleteSuccess: (deletedPaths: string[]) => void;
   onMoveSuccess: (movedCount: number) => void;
   onCopySuccess: (copiedCount: number) => void;
+  onRenameSuccess: () => void;
   onCancel: () => void;
   sortOrder?: SortOrder;
   sortDirection?: SortDirection;
@@ -50,6 +52,7 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
   onDeleteSuccess,
   onMoveSuccess,
   onCopySuccess,
+  onRenameSuccess,
   onCancel,
   sortOrder,
   sortDirection,
@@ -61,6 +64,7 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
   const [isMoving, setIsMoving] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [showRenameModal, setShowRenameModal] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState<'move' | 'copy' | null>(null);
   const [folders, setFolders] = useState<FolderInfo[]>([]);
   const [selectedFolder, setSelectedFolder] = useState<string>('');
@@ -191,6 +195,14 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
           Copy
         </button>
         <button
+          className="btn btn-primary"
+          disabled={count !== 1}
+          title={count > 1 ? 'Select one image to rename it' : undefined}
+          onClick={() => setShowRenameModal(true)}
+        >
+          Rename
+        </button>
+        <button
           className="btn btn-warning"
           disabled={count === 0 || isHiding}
           onClick={() => handleHide(true)}
@@ -215,6 +227,15 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
           Cancel
         </button>
       </div>
+
+      {showRenameModal && count === 1 && (
+        <RenameModal
+          galleryName={galleryName}
+          path={paths[0]}
+          onSuccess={onRenameSuccess}
+          onClose={() => setShowRenameModal(false)}
+        />
+      )}
 
       {showDeleteModal && (
         <div className="modal-overlay" onClick={() => setShowDeleteModal(false)}>
