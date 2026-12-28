@@ -486,6 +486,7 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
       find_duplicates: gallerySettings.find_duplicates ?? false,
       show_raw: gallerySettings.show_raw ?? false,
       edited_view: gallerySettings.edited_view ?? false,
+      link_exports: gallerySettings.link_exports ?? false,
       hide_faces: gallerySettings.hide_faces ?? null,
       search: gallerySettings.search ?? false,
       enable_video: !!gallerySettings.video,
@@ -805,6 +806,20 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
             </label>
             <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
               Edited photos have Lightroom or Camera Raw changes, or were saved by a photo editor. A folder can have its own setting.
+            </small>
+          </div>
+
+          <div className="form-group" style={{ marginTop: '1rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={gallerySettings.link_exports ?? false}
+                onChange={(e) => updateGallerySettings({ link_exports: e.target.checked })}
+              />
+              <strong>Find edited versions of RAW files</strong>
+            </label>
+            <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
+              Finds exports in other folders by file name and capture time, and shows them in place of the preview inside the RAW file, to people who may see both folders.
             </small>
           </div>
 
@@ -1472,6 +1487,7 @@ function FolderPermissionsModal({
   const [hideFaces, setHideFaces] = useState<HideFaces | boolean | null>(null);
   const [showRaw, setShowRaw] = useState<boolean | null>(null);
   const [editedView, setEditedView] = useState<boolean | null>(null);
+  const [linkExports, setLinkExports] = useState<boolean | null>(null);
   const [sortOrder, setSortOrder] = useState<string | undefined>(undefined);
   const [sortDirection, setSortDirection] = useState<string | undefined>(undefined);
   const [customOrder, setCustomOrder] = useState<string[]>([]);
@@ -1515,6 +1531,7 @@ function FolderPermissionsModal({
         setHideFaces(data.hide_faces ?? null);
         setShowRaw(data.show_raw ?? null);
         setEditedView(data.edited_view ?? null);
+        setLinkExports(data.link_exports ?? null);
         setSortOrder(data.sort_order);
         setSortDirection(data.sort_direction);
         setCustomOrder(data.custom_order || []);
@@ -1539,6 +1556,7 @@ function FolderPermissionsModal({
         hide_faces: hideFaces,
         show_raw: showRaw,
         edited_view: editedView,
+        link_exports: linkExports,
         sort_order: sortOrder,
         sort_direction: sortDirection,
         custom_order: sortOrder === 'custom' ? customOrder : undefined,
@@ -1773,6 +1791,23 @@ function FolderPermissionsModal({
                 <option value="">Inherit from the folder above or the gallery</option>
                 <option value="true">Offer</option>
                 <option value="false">Leave out</option>
+              </select>
+              <small style={{ color: 'var(--color-text-muted)' }}>
+                This goes for the folders below it too.
+              </small>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="folder-link-exports">Edited versions of RAW files</label>
+              <select
+                id="folder-link-exports"
+                className="form-input"
+                value={linkExports === null ? '' : String(linkExports)}
+                onChange={(e) => setLinkExports(e.target.value === '' ? null : e.target.value === 'true')}
+              >
+                <option value="">Inherit from the folder above or the gallery</option>
+                <option value="true">Find in other folders</option>
+                <option value="false">Don't look for them</option>
               </select>
               <small style={{ color: 'var(--color-text-muted)' }}>
                 This goes for the folders below it too.

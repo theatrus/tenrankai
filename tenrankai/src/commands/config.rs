@@ -309,6 +309,7 @@ pub async fn handle_add_gallery_command(
         search: false,
         show_raw: false,
         edited_view: false,
+        link_exports: false,
     };
 
     storage

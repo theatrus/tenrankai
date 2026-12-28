@@ -253,6 +253,10 @@ pub struct GallerySystemConfig {
     /// Lets people see only the images that someone edited
     #[serde(default)]
     pub edited_view: bool,
+    /// Link RAW files with edited images in other folders that were made
+    /// from them, and show those in place of the preview inside the RAW file
+    #[serde(default)]
+    pub link_exports: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

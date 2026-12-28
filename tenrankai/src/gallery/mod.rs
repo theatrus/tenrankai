@@ -5,6 +5,7 @@ pub(crate) mod duplicate_choices;
 pub(crate) mod duplicates;
 mod edited;
 mod error;
+mod exports;
 mod faces;
 mod folder_file;
 mod folder_settings;
@@ -153,6 +154,7 @@ pub struct Gallery {
     /// The folders with settings of their own
     pub(crate) folder_settings:
         std::sync::RwLock<std::collections::HashMap<String, folder_settings::FolderSettings>>,
+    pub(crate) export_links: std::sync::RwLock<exports::ExportLinks>,
     /// Asks for a rescan before the next one is due
     pub(crate) rescan: tokio::sync::Notify,
     pub(crate) video_records: RwLock<std::collections::HashMap<String, video::VideoRecord>>,
@@ -213,6 +215,7 @@ impl Gallery {
             face_checks_applied: RwLock::new(std::collections::HashMap::new()),
             saving_face_checks: Mutex::new(()),
             folder_settings: Default::default(),
+            export_links: Default::default(),
             rescan: Default::default(),
             video_records: RwLock::new(std::collections::HashMap::new()),
             video_wakeup: tokio::sync::Notify::new(),

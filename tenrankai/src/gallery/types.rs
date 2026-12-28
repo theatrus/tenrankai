@@ -273,6 +273,22 @@ pub struct ImageInfo {
     /// Whether this is the primary/current version
     #[serde(default)]
     pub is_primary: bool,
+    /// Edited images in other folders that were made from this one
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exports: Vec<LinkedImage>,
+    /// The image that this edited one was made from
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<LinkedImage>,
+    /// Whether the pictures are those of the first export
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shows_export: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LinkedImage {
+    pub path: String,
+    /// The title of its folder
+    pub folder: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -430,12 +446,15 @@ pub(crate) struct FolderConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_faces: Option<FolderHideFaces>,
 
-    /// These two also take the place of the gallery's, here and below
+    /// These also take the place of the gallery's, here and below
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_raw: Option<bool>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited_view: Option<bool>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_exports: Option<bool>,
 
     #[serde(default)]
     pub permissions: crate::permissions::types::PermissionConfig,

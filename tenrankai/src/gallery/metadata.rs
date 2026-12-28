@@ -770,6 +770,8 @@ impl Gallery {
                 };
                 let mut indexer = self.image_indexer.write().await;
                 indexer.build_index(&all_paths);
+                drop(indexer);
+                self.link_exports().await;
                 return Ok(());
             }
             Ok(false) => {} // Storage not newer, proceed with refresh
@@ -958,6 +960,12 @@ impl Gallery {
     /// a newer version of the cache file (e.g., from another process). If so,
     /// it reloads from storage instead of regenerating.
     pub async fn refresh_folder_cache(&self) -> Result<(), super::GalleryError> {
+        self.scan_folders().await?;
+        self.link_exports().await;
+        Ok(())
+    }
+
+    async fn scan_folders(&self) -> Result<(), super::GalleryError> {
         use std::collections::{HashMap, HashSet};
 
         // Check if storage has a newer cache file before expensive refresh
@@ -1472,7 +1480,7 @@ impl Gallery {
 
         if cached.edited.is_none()
             && !tenrankai_video::is_video_path(relative_path)
-            && self.edited_view_in(parent_folder(relative_path))
+            && (self.edited_view_in(parent_folder(relative_path)) || self.links_exports_anywhere())
         {
             return true;
         }

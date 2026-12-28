@@ -313,7 +313,7 @@ impl Gallery {
             };
 
             items.push(
-                self.build_image_item(image_path, relative_path, user_metadata)
+                self.build_image_item(image_path, relative_path, user_metadata, user)
                     .await,
             );
         }
@@ -355,19 +355,30 @@ impl Gallery {
         image_path: &str,
         folder_path: &str,
         user_metadata: Option<crate::metadata_storage::ImageUserMetadata>,
+        user: Option<&str>,
     ) -> GalleryItem {
         let url_identifier = self.build_url_identifier(image_path).await;
-        let thumbnail_url = self.build_thumbnail_url(&url_identifier);
-        let gallery_url = self.build_gallery_url(&url_identifier);
+        let export = self.export_shown_for(image_path, user).await;
+        let picture = match &export {
+            Some(export) => self.build_url_identifier(export).await,
+            None => url_identifier.clone(),
+        };
+        let thumbnail_url = self.build_thumbnail_url(&picture);
+        let gallery_url = self.build_gallery_url(&picture);
 
         let (dimensions, capture_date, modification_date, edited) = {
             let cache = self.image_cache.read_all().await;
+            let export = export.as_ref().and_then(|export| cache.get(export));
             if let Some(metadata) = cache.get(image_path) {
                 (
-                    Some(metadata.dimensions),
+                    Some(export.unwrap_or(metadata).dimensions),
                     metadata.capture_date,
                     metadata.modification_date,
-                    metadata.edited,
+                    if export.is_some() {
+                        Some(true)
+                    } else {
+                        metadata.edited
+                    },
                 )
             } else {
                 (None, None, None, None)
@@ -537,11 +548,15 @@ impl Gallery {
     }
 
     /// Images from several folders, sorted and ready for a page
-    async fn build_found_items(&self, images: Vec<ViewableImage>) -> Vec<GalleryItem> {
+    async fn build_found_items(
+        &self,
+        images: Vec<ViewableImage>,
+        user: Option<&str>,
+    ) -> Vec<GalleryItem> {
         let mut items = Vec::new();
         for image in images {
             let mut item = self
-                .build_image_item(&image.path, &image.folder, None)
+                .build_image_item(&image.path, &image.folder, None, user)
                 .await;
             if !image.show_date {
                 item.capture_date = None;
@@ -571,7 +586,7 @@ impl Gallery {
                 .unwrap_or_default();
             has.tag && image.places.tag || has.keyword && image.places.keyword
         });
-        Ok(self.build_found_items(images).await)
+        Ok(self.build_found_items(images, user).await)
     }
 
     /// Whether an image is of a type that people can search for: `image`,
@@ -673,7 +688,7 @@ impl Gallery {
                 .filter_map(|path| Some((path.to_string(), titles.get(path)?.clone())))
                 .collect(),
             folders: folders_with_images(&images, within, &titles),
-            images: self.build_found_items(images).await,
+            images: self.build_found_items(images, user).await,
             total,
         })
     }
@@ -1153,7 +1168,7 @@ impl Gallery {
                 (None, None, true) // No group found, assume primary
             };
 
-        Ok(ImageInfo {
+        let mut info = ImageInfo {
             media_kind: if tenrankai_video::is_video_path(relative_path) {
                 "video"
             } else {
@@ -1189,7 +1204,13 @@ impl Gallery {
             raw_files,
             versions,
             is_primary,
-        })
+            exports: Vec::new(),
+            original: None,
+            shows_export: false,
+        };
+        self.add_export_links(&mut info, relative_path, user, permissions.can_download_raw)
+            .await;
+        Ok(info)
     }
 
     pub(crate) async fn read_folder_metadata(
@@ -1201,7 +1222,7 @@ impl Gallery {
         (title, description)
     }
 
-    fn folder_title(metadata: &super::FolderMetadata) -> Option<String> {
+    pub(super) fn folder_title(metadata: &super::FolderMetadata) -> Option<String> {
         metadata
             .description_markdown
             .lines()

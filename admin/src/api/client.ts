@@ -124,6 +124,7 @@ export interface SiteGalleryInfo {
   find_duplicates?: boolean;
   show_raw?: boolean;
   edited_view?: boolean;
+  link_exports?: boolean;
   search?: boolean;
   video?: VideoSettings | null;
   name: string;
@@ -147,6 +148,7 @@ export interface CreateGalleryRequest {
   find_duplicates?: boolean;
   show_raw?: boolean;
   edited_view?: boolean;
+  link_exports?: boolean;
   search?: boolean;
   enable_video?: boolean;
   video?: VideoSettings | null;
@@ -202,6 +204,7 @@ export interface FolderPermissions {
   hide_faces?: HideFaces | boolean | null;
   show_raw?: boolean | null;
   edited_view?: boolean | null;
+  link_exports?: boolean | null;
   hidden: boolean;
   permissions: PermissionConfig;
   description: string;
@@ -217,6 +220,7 @@ export interface UpdateFolderPermissionsRequest {
   hide_faces?: HideFaces | boolean | null;
   show_raw?: boolean | null;
   edited_view?: boolean | null;
+  link_exports?: boolean | null;
   hidden: boolean;
   permissions: PermissionConfig;
   description: string;

@@ -170,6 +170,7 @@ impl Default for GallerySystemConfig {
             search: false,
             show_raw: false,
             edited_view: false,
+            link_exports: false,
         }
     }
 }

@@ -13,6 +13,7 @@ pub(crate) struct FolderSettings {
     hide_faces: Option<Option<HideFaces>>,
     show_raw: Option<bool>,
     edited_view: Option<bool>,
+    link_exports: Option<bool>,
 }
 
 impl From<&FolderConfig> for FolderSettings {
@@ -21,6 +22,7 @@ impl From<&FolderConfig> for FolderSettings {
             hide_faces: config.hide_faces.as_ref().map(|faces| faces.settings()),
             show_raw: config.show_raw,
             edited_view: config.edited_view,
+            link_exports: config.link_exports,
         }
     }
 }
@@ -104,14 +106,25 @@ impl Gallery {
             .unwrap_or(self.config.show_raw)
     }
 
+    fn any_folder(&self, setting: impl Fn(&FolderSettings) -> Option<bool>) -> bool {
+        self.folder_settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|settings| setting(settings) == Some(true))
+    }
+
     pub(crate) fn shows_raw_anywhere(&self) -> bool {
-        self.config.show_raw
-            || self
-                .folder_settings
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .values()
-                .any(|settings| settings.show_raw == Some(true))
+        self.config.show_raw || self.any_folder(|settings| settings.show_raw)
+    }
+
+    pub(crate) fn link_exports_in(&self, folder: &str) -> bool {
+        self.folder_setting(folder, |settings| settings.link_exports)
+            .unwrap_or(self.config.link_exports)
+    }
+
+    pub(crate) fn links_exports_anywhere(&self) -> bool {
+        self.config.link_exports || self.any_folder(|settings| settings.link_exports)
     }
 
     pub(crate) fn edited_view_in(&self, folder: &str) -> bool {
