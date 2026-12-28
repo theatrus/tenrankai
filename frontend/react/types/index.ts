@@ -126,6 +126,8 @@ export interface ImageInfo {
   exports?: LinkedImage[];
   /** The image that this edited one was made from */
   original?: LinkedImage;
+  /** Whether edits from Lightroom were applied, which only come close */
+  approximate_edits?: boolean;
   /** Whether the pictures are those of an export, not of the file itself */
   shows_export?: boolean;
 }

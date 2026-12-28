@@ -172,6 +172,8 @@ impl Gallery {
             warn!("Failed to load image metadata cache: {}", e);
         }
 
+        self.collect_raw_edits().await;
+
         // Load folder metadata cache from storage
         if let Err(e) = self.folder_cache.load(&self.cache_storage).await {
             warn!("Failed to load folder metadata cache: {}", e);
@@ -526,7 +528,7 @@ impl Gallery {
 
         cache_key.push_str(jpeg_derivative_revision(path, format));
         cache_key.push_str(animated_derivative_revision(path, size, format));
-        cache_key.push_str(&self.faces_revision_of(path));
+        cache_key.push_str(&self.image_revision_of(path));
         self.generate_cache_key(path, &cache_key)
     }
 
@@ -560,7 +562,7 @@ impl Gallery {
             tile_size,
             is_retina,
             format,
-            &self.faces_revision_of(path),
+            &self.image_revision_of(path),
         )
     }
 
@@ -594,7 +596,7 @@ impl Gallery {
             .read_all()
             .await
             .get(image_path)
-            .map(|metadata| metadata.dimensions)
+            .map(|metadata| self.shown_dimensions(image_path, metadata))
             .filter(|&(width, height)| width > 0 && height > 0)
             .unwrap_or((MAX_TILE_DIMENSION, MAX_TILE_DIMENSION));
         let grid = tile_grid_bound(width, height, tile_config.tile_size);
@@ -902,7 +904,10 @@ impl Gallery {
 
         // Get image dimensions to calculate grid size
         let grid = match self.image_cache.read_all().await.get(relative_path) {
-            Some(meta) => tile_grid_bound(meta.dimensions.0, meta.dimensions.1, tile_size),
+            Some(meta) => {
+                let (width, height) = self.shown_dimensions(relative_path, meta);
+                tile_grid_bound(width, height, tile_size)
+            }
             None => return Ok(()), // No metadata available
         };
 
@@ -1703,6 +1708,7 @@ mod tests {
                     jpeg_gain_map: None,
                     animation_ms: None,
                     edited: None,
+                    raw_edits: None,
                     source_times: None,
                 },
             )
@@ -1971,6 +1977,7 @@ Hidden folder
             jpeg_gain_map: None,
             animation_ms: None,
             edited: None,
+            raw_edits: None,
             source_times: None,
         };
 
@@ -2036,6 +2043,7 @@ Hidden folder
             jpeg_gain_map: None,
             animation_ms: None,
             edited: None,
+            raw_edits: None,
             source_times: None,
         };
 
@@ -2219,6 +2227,7 @@ Hidden folder
             jpeg_gain_map: None,
             animation_ms: None,
             edited: None,
+            raw_edits: None,
             source_times: None,
         };
 
@@ -2323,6 +2332,7 @@ Hidden folder
             jpeg_gain_map: None,
             animation_ms: None,
             edited: None,
+            raw_edits: None,
             source_times: None,
         };
         gallery
@@ -2424,6 +2434,7 @@ Hidden folder
             jpeg_gain_map: None,
             animation_ms: None,
             edited: None,
+            raw_edits: None,
             source_times: None,
         };
         gallery
@@ -2583,6 +2594,7 @@ Hidden folder
             jpeg_gain_map: None,
             animation_ms: None,
             edited: None,
+            raw_edits: None,
             source_times: None,
         };
         gallery

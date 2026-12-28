@@ -3,6 +3,8 @@
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::borrow::Cow;
+use std::collections::HashMap;
+use tenrankai_image::camera_raw::{CameraRawEdits, Crop};
 
 /// How the software field of an image starts when one of these saved it.
 /// Cameras and phones write their firmware there.
@@ -127,19 +129,10 @@ fn is_local(name: &str) -> bool {
     )
 }
 
-fn has_changed_attribute(element: &BytesStart) -> bool {
-    element.attributes().flatten().any(|attribute| {
-        attribute
-            .key
-            .as_ref()
-            .strip_prefix("crs:")
-            .is_some_and(|name| is_change(name, attribute.value.as_ref()))
-    })
-}
-
-/// Whether the XMP has Camera Raw settings that change the image. Lightroom
-/// also writes them for images that nobody has touched.
-pub(super) fn has_changes(xmp: &str) -> bool {
+/// Goes through the settings at the top of the XMP, with their prefix, until
+/// `visit` says true. A list of changes to parts of the image comes as its
+/// name with an empty value.
+fn any_setting(xmp: &str, mut visit: impl FnMut(&str, &str) -> bool) -> bool {
     let mut reader = Reader::from_str(xmp);
     reader.config_mut().trim_text(true);
     // The elements around this one. Looks and masks have settings of their
@@ -153,35 +146,37 @@ pub(super) fn has_changes(xmp: &str) -> bool {
                 .count()
                 == 1
     };
+    let visit_attributes = |element: &BytesStart, visit: &mut dyn FnMut(&str, &str) -> bool| {
+        element
+            .attributes()
+            .flatten()
+            .any(|attribute| visit(attribute.key.as_ref(), attribute.value.as_ref()))
+    };
     loop {
         match reader.read_event() {
-            Ok(Event::Start(element)) => {
+            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
+                let (Event::Start(element) | Event::Empty(element)) = &event else {
+                    continue;
+                };
                 let name = element.name().as_ref().to_string();
-                if name == "rdf:li" && open.iter().any(|name| is_local(name)) {
+                if name == "rdf:li"
+                    && let Some(list) = open.iter().find(|name| is_local(name))
+                    && visit(list, "")
+                {
                     return true;
                 }
                 open.push(name);
-                if is_description(&open) && has_changed_attribute(&element) {
+                if is_description(&open) && visit_attributes(element, &mut visit) {
                     return true;
                 }
-            }
-            Ok(Event::Empty(element)) => {
-                let name = element.name().as_ref().to_string();
-                if name == "rdf:li" && open.iter().any(|name| is_local(name)) {
-                    return true;
-                }
-                if name == "rdf:Description"
-                    && !open.contains(&name)
-                    && has_changed_attribute(&element)
-                {
-                    return true;
+                if matches!(event, Event::Empty(_)) {
+                    open.pop();
                 }
             }
             Ok(Event::Text(text)) => {
                 if let Some((name, parents)) = open.split_last()
                     && is_description(parents)
-                    && let Some(name) = name.strip_prefix("crs:")
-                    && is_change(name, text.as_ref())
+                    && visit(name, text.as_ref())
                 {
                     return true;
                 }
@@ -193,6 +188,74 @@ pub(super) fn has_changes(xmp: &str) -> bool {
             _ => {}
         }
     }
+}
+
+/// Whether the XMP has Camera Raw settings that change the image. Lightroom
+/// also writes them for images that nobody has touched.
+pub(super) fn has_changes(xmp: &str) -> bool {
+    any_setting(xmp, |name, value| {
+        is_local(name)
+            || name
+                .strip_prefix("crs:")
+                .is_some_and(|name| is_change(name, value))
+    })
+}
+
+/// The Camera Raw settings that can be applied to a preview. None if there
+/// are none. `orientation` is the one from the camera.
+pub(super) fn applicable_edits(xmp: &str, orientation: u8) -> Option<CameraRawEdits> {
+    let mut settings = HashMap::new();
+    any_setting(xmp, |name, value| {
+        settings.insert(name.to_string(), value.trim().to_string());
+        false
+    });
+    let number = |name: &str| -> Option<f32> {
+        let value: f32 = settings.get(&format!("crs:{name}"))?.parse().ok()?;
+        value.is_finite().then_some(value)
+    };
+    let or_zero = |name: &str| number(name).unwrap_or(0.0);
+    let is_true = |name: &str| {
+        settings
+            .get(&format!("crs:{name}"))
+            .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+    };
+    let slider = |value: f32| (value / 100.0).clamp(-1.0, 1.0);
+    let mut edits = CameraRawEdits {
+        exposure: or_zero("Exposure2012"),
+        contrast: slider(or_zero("Contrast2012")),
+        highlights: slider(or_zero("Highlights2012")),
+        shadows: slider(or_zero("Shadows2012")),
+        whites: slider(or_zero("Whites2012")),
+        blacks: slider(or_zero("Blacks2012")),
+        vibrance: slider(or_zero("Vibrance")),
+        saturation: slider(or_zero("Saturation")),
+        grayscale: is_true("ConvertToGrayscale"),
+        ..Default::default()
+    };
+    // The sliders from before 2012, with their defaults
+    let is_old = number("ProcessVersion").is_none_or(|version| version < 6.5);
+    if is_old && !settings.contains_key("crs:Exposure2012") {
+        edits.exposure = or_zero("Exposure");
+        edits.contrast = slider(number("Contrast").unwrap_or(25.0) - 25.0);
+        edits.shadows = slider(or_zero("FillLight"));
+        edits.blacks = slider(5.0 - number("Shadows").unwrap_or(5.0));
+        edits.brightness = slider(number("Brightness").unwrap_or(50.0) - 50.0);
+    }
+    edits.exposure = edits.exposure.clamp(-5.0, 5.0);
+    if is_true("HasCrop") {
+        edits.crop = Some(Crop {
+            left: or_zero("CropLeft"),
+            top: or_zero("CropTop"),
+            right: number("CropRight").unwrap_or(1.0),
+            bottom: number("CropBottom").unwrap_or(1.0),
+            angle: or_zero("CropAngle"),
+        });
+    }
+    edits.orientation = settings
+        .get("tiff:Orientation")
+        .and_then(|value| value.parse().ok())
+        .filter(|value| (1..=8).contains(value) && *value != orientation);
+    (!edits.is_empty()).then_some(edits)
 }
 
 #[cfg(test)]
@@ -271,5 +334,31 @@ mod tests {
         ] {
             assert!(!is_editor(camera), "{camera}");
         }
+    }
+
+    #[test]
+    fn reads_settings_for_the_preview() {
+        let edits = |attributes| applicable_edits(&xmp(attributes, ""), 1);
+        let new = edits(
+            r#"tiff:Orientation="6" crs:ProcessVersion="11.0" crs:Exposure2012="+0.50" crs:Shadows2012="-30" crs:Exposure="2" crs:HasCrop="True" crs:CropLeft="0.1" crs:CropBottom="0.9""#,
+        )
+        .unwrap();
+        assert_eq!((new.exposure, new.shadows), (0.5, -0.3));
+        assert_eq!(new.orientation, Some(6));
+        let crop = new.crop.unwrap();
+        assert_eq!((crop.left, crop.right, crop.bottom), (0.1, 1.0, 0.9));
+
+        let old = r#"crs:ProcessVersion="5.7" crs:Exposure="-0.25" crs:Brightness="+75" crs:Contrast="+25" crs:Shadows="5""#;
+        let expected = CameraRawEdits {
+            exposure: -0.25,
+            brightness: 0.25,
+            ..Default::default()
+        };
+        assert_eq!(edits(old), Some(expected));
+
+        assert_eq!(edits(r#"tiff:Orientation="1" crs:Shadows="5""#), None);
+        assert_eq!(edits(r#"crs:Dehaze="+5""#), None);
+        assert_eq!(edits(r#"crs:Saturation="NaN""#), None);
+        assert_eq!(applicable_edits("", 1), None);
     }
 }

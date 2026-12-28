@@ -448,6 +448,10 @@ pub struct StoredGalleryConfig {
     /// Link RAW files with edited images in other folders made from them
     #[serde(default)]
     pub link_exports: bool,
+
+    /// Apply the Camera Raw settings of a RAW file to the preview inside it
+    #[serde(default)]
+    pub apply_raw_edits: bool,
 }
 
 /// Image size configuration

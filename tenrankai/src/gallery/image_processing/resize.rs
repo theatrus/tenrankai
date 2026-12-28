@@ -61,7 +61,7 @@ impl Gallery {
             let webp_quality = self.config.webp_quality.unwrap_or(85.0);
 
             // Pre-generate cache filenames (not full paths)
-            let revision = self.faces_revision_of(relative_path);
+            let revision = self.image_revision_of(relative_path);
             let mut variant_configs = Vec::new();
             for (size_str, dimensions, apply_watermark, output_format) in &variants {
                 let cache_filename = self.generate_cache_filename(
@@ -255,7 +255,7 @@ impl Gallery {
         let apply_watermark = self.should_apply_watermark(relative_path, size);
 
         // Generate consistent cache keys that include watermark status
-        let revision = self.faces_revision_of(relative_path);
+        let revision = self.image_revision_of(relative_path);
         let cache_filename = self.generate_cache_filename(
             relative_path,
             size,

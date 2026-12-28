@@ -487,6 +487,7 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
       show_raw: gallerySettings.show_raw ?? false,
       edited_view: gallerySettings.edited_view ?? false,
       link_exports: gallerySettings.link_exports ?? false,
+      apply_raw_edits: gallerySettings.apply_raw_edits ?? false,
       hide_faces: gallerySettings.hide_faces ?? null,
       search: gallerySettings.search ?? false,
       enable_video: !!gallerySettings.video,
@@ -820,6 +821,20 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
             </label>
             <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
               Finds exports in other folders by file name and capture time, and shows them in place of the preview inside the RAW file, to people who may see both folders.
+            </small>
+          </div>
+
+          <div className="form-group" style={{ marginTop: '1rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={gallerySettings.apply_raw_edits ?? false}
+                onChange={(e) => updateGallerySettings({ apply_raw_edits: e.target.checked })}
+              />
+              <strong>Apply Lightroom settings to RAW files</strong>
+            </label>
+            <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
+              Applies the settings in the XMP file of a RAW file to the preview inside it. The colors only come close to those in Lightroom. An edited version, if there is one, is shown instead.
             </small>
           </div>
 
@@ -1488,6 +1503,7 @@ function FolderPermissionsModal({
   const [showRaw, setShowRaw] = useState<boolean | null>(null);
   const [editedView, setEditedView] = useState<boolean | null>(null);
   const [linkExports, setLinkExports] = useState<boolean | null>(null);
+  const [applyRawEdits, setApplyRawEdits] = useState<boolean | null>(null);
   const [sortOrder, setSortOrder] = useState<string | undefined>(undefined);
   const [sortDirection, setSortDirection] = useState<string | undefined>(undefined);
   const [customOrder, setCustomOrder] = useState<string[]>([]);
@@ -1532,6 +1548,7 @@ function FolderPermissionsModal({
         setShowRaw(data.show_raw ?? null);
         setEditedView(data.edited_view ?? null);
         setLinkExports(data.link_exports ?? null);
+        setApplyRawEdits(data.apply_raw_edits ?? null);
         setSortOrder(data.sort_order);
         setSortDirection(data.sort_direction);
         setCustomOrder(data.custom_order || []);
@@ -1557,6 +1574,7 @@ function FolderPermissionsModal({
         show_raw: showRaw,
         edited_view: editedView,
         link_exports: linkExports,
+        apply_raw_edits: applyRawEdits,
         sort_order: sortOrder,
         sort_direction: sortDirection,
         custom_order: sortOrder === 'custom' ? customOrder : undefined,
@@ -1808,6 +1826,23 @@ function FolderPermissionsModal({
                 <option value="">Inherit from the folder above or the gallery</option>
                 <option value="true">Find in other folders</option>
                 <option value="false">Don't look for them</option>
+              </select>
+              <small style={{ color: 'var(--color-text-muted)' }}>
+                This goes for the folders below it too.
+              </small>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="folder-raw-edits">Lightroom settings of RAW files</label>
+              <select
+                id="folder-raw-edits"
+                className="form-input"
+                value={applyRawEdits === null ? '' : String(applyRawEdits)}
+                onChange={(e) => setApplyRawEdits(e.target.value === '' ? null : e.target.value === 'true')}
+              >
+                <option value="">Inherit from the folder above or the gallery</option>
+                <option value="true">Apply to the preview</option>
+                <option value="false">Don't apply</option>
               </select>
               <small style={{ color: 'var(--color-text-muted)' }}>
                 This goes for the folders below it too.

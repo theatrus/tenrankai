@@ -31,8 +31,13 @@ pub struct RawCamera {
 }
 
 impl RawPreview {
+    /// How to turn the preview as it is in the file
+    pub fn full_orientation(&self, jpeg: &[u8]) -> Orientation {
+        own_orientation(jpeg).unwrap_or(self.orientation)
+    }
+
     pub fn dimensions(&self, jpeg: &[u8]) -> ((u32, u32), bool) {
-        let orientation = own_orientation(jpeg).unwrap_or(self.orientation);
+        let orientation = self.full_orientation(jpeg);
         let dimensions = if super::swaps_axes(orientation) {
             (self.height, self.width)
         } else {

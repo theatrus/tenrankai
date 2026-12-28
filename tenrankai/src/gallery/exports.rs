@@ -272,6 +272,7 @@ impl Gallery {
         image.dimensions = metadata.dimensions;
         image.color_profile = image.color_profile.take().and(metadata.color_profile);
         image.shows_export = true;
+        image.approximate_edits = false;
         if can_download_raw && image.raw_files.is_none() {
             image.raw_files = Some(vec![RawFileInfo {
                 path: path.to_string(),
@@ -353,6 +354,7 @@ mod tests {
             jpeg_gain_map: Some(false),
             animation_ms: None,
             edited: Some(edited),
+            raw_edits: None,
             source_times: None,
         }
     }

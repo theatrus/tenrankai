@@ -155,6 +155,8 @@ pub struct Gallery {
     pub(crate) folder_settings:
         std::sync::RwLock<std::collections::HashMap<String, folder_settings::FolderSettings>>,
     pub(crate) export_links: std::sync::RwLock<exports::ExportLinks>,
+    /// The same as in `image_cache`, for the names of cached files
+    pub(crate) raw_edits: std::sync::RwLock<std::collections::HashMap<String, types::RawEdits>>,
     /// Asks for a rescan before the next one is due
     pub(crate) rescan: tokio::sync::Notify,
     pub(crate) video_records: RwLock<std::collections::HashMap<String, video::VideoRecord>>,
@@ -216,6 +218,7 @@ impl Gallery {
             saving_face_checks: Mutex::new(()),
             folder_settings: Default::default(),
             export_links: Default::default(),
+            raw_edits: Default::default(),
             rescan: Default::default(),
             video_records: RwLock::new(std::collections::HashMap::new()),
             video_wakeup: tokio::sync::Notify::new(),

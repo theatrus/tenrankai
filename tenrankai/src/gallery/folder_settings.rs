@@ -14,6 +14,7 @@ pub(crate) struct FolderSettings {
     show_raw: Option<bool>,
     edited_view: Option<bool>,
     link_exports: Option<bool>,
+    apply_raw_edits: Option<bool>,
 }
 
 impl From<&FolderConfig> for FolderSettings {
@@ -23,6 +24,7 @@ impl From<&FolderConfig> for FolderSettings {
             show_raw: config.show_raw,
             edited_view: config.edited_view,
             link_exports: config.link_exports,
+            apply_raw_edits: config.apply_raw_edits,
         }
     }
 }
@@ -125,6 +127,11 @@ impl Gallery {
 
     pub(crate) fn links_exports_anywhere(&self) -> bool {
         self.config.link_exports || self.any_folder(|settings| settings.link_exports)
+    }
+
+    pub(crate) fn apply_raw_edits_in(&self, folder: &str) -> bool {
+        self.folder_setting(folder, |settings| settings.apply_raw_edits)
+            .unwrap_or(self.config.apply_raw_edits)
     }
 
     pub(crate) fn edited_view_in(&self, folder: &str) -> bool {

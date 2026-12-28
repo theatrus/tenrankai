@@ -362,7 +362,9 @@ impl Gallery {
             .unwrap_or_else(|| urlencoding::encode(img_path).to_string());
         let thumbnail_url = self.build_thumbnail_url(&url_id);
         let gallery_url = self.build_gallery_url(&url_id);
-        let dimensions = image_cache.get(img_path).map(|m| m.dimensions);
+        let dimensions = image_cache
+            .get(img_path)
+            .map(|metadata| self.shown_dimensions(img_path, metadata));
 
         super::CachedPreviewItem {
             path: img_path.to_string(),
@@ -771,6 +773,7 @@ impl Gallery {
                 let mut indexer = self.image_indexer.write().await;
                 indexer.build_index(&all_paths);
                 drop(indexer);
+                self.collect_raw_edits().await;
                 self.link_exports().await;
                 return Ok(());
             }
@@ -1480,7 +1483,9 @@ impl Gallery {
 
         if cached.edited.is_none()
             && !tenrankai_video::is_video_path(relative_path)
-            && (self.edited_view_in(parent_folder(relative_path)) || self.links_exports_anywhere())
+            && (self.edited_view_in(parent_folder(relative_path))
+                || self.apply_raw_edits_in(parent_folder(relative_path))
+                || self.links_exports_anywhere())
         {
             return true;
         }
@@ -1556,6 +1561,10 @@ impl Gallery {
         // Check for XMP sidecar file using storage
         let xmp = self.source_storage.read_to_string(&sidecars.xmp).await.ok();
         let xmp_metadata = xmp.as_deref().and_then(parse_xmp_content);
+        let raw_edits = raw
+            .as_ref()
+            .zip(xmp.as_deref())
+            .and_then(|(raw, xmp)| raw.edits(relative_path, xmp));
         let edited = xmp.as_deref().is_some_and(edited::has_changes)
             || edited::embedded_xmp(&image_data).is_some_and(|xmp| edited::has_changes(&xmp))
             || (raw.is_none() && software.as_deref().is_some_and(edited::is_editor));
@@ -1626,6 +1635,7 @@ impl Gallery {
             jpeg_gain_map,
             animation_ms,
             edited: Some(edited),
+            raw_edits,
             source_times: None,
         })
     }
@@ -1790,6 +1800,7 @@ impl Gallery {
         metadata: ImageMetadata,
     ) {
         // PersistentCache handles dirty tracking automatically
+        self.set_raw_edits(&path, metadata.raw_edits.as_ref());
         self.image_cache.insert(path, metadata).await;
     }
 }

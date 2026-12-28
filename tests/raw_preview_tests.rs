@@ -404,3 +404,52 @@ async fn tells_which_images_are_edited_where_the_folder_asks_for_it() {
         assert_eq!(below["edited_view"], asked);
     }
 }
+
+#[tokio::test]
+async fn applies_the_edits_from_lightroom_where_asked() {
+    const EDITS: &str = r#"<x:xmpmeta><rdf:RDF><rdf:Description crs:ProcessVersion="11.0" crs:Exposure2012="-1.50" crs:HasCrop="True" crs:CropRight="0.5" crs:CropBottom="0.75"/></rdf:RDF></x:xmpmeta>"#;
+    let brightness = |image: DynamicImage| u32::from(image.to_luma8().get_pixel(40, 40)[0]);
+    let mut shown = Vec::new();
+    for (album, hide_faces, applied) in [
+        ("+++\napply_raw_edits = true\n+++\n", None, true),
+        ("", None, false),
+        (
+            "+++\napply_raw_edits = true\n+++\n",
+            Some(HideFaces::default()),
+            false,
+        ),
+    ] {
+        let directory = TempDir::new().unwrap();
+        let options = Options {
+            album,
+            hide_faces,
+            ..options()
+        };
+        let server = server(&directory, options).await;
+        std::fs::write(directory.path().join("photos/album/alone.xmp"), EDITS).unwrap();
+        let folder: Value = server.get(FOLDER).await.json();
+        assert!(names(&folder).contains(&"album/alone.CR2".to_string()));
+
+        let page: Value = server
+            .get("/api/gallery/main/image/album/alone.CR2")
+            .await
+            .json();
+        // The crop goes by the image before it is turned upright
+        let (width, height) = if applied { (120, 160) } else { (160, 320) };
+        assert_eq!(page["image"]["dimensions"], json!([width, height]));
+        let approximate = &page["image"]["approximate_edits"];
+        assert_eq!(approximate.as_bool().unwrap_or(false), applied);
+
+        let image = image_of(
+            &server
+                .get("/gallery/image/album/alone.CR2?size=medium")
+                .await,
+        );
+        assert_eq!(image.dimensions(), (width, height));
+        let bottom = image.get_pixel(width / 2, height - 20);
+        assert_eq!(bottom[0] > bottom[2], applied, "{bottom:?}");
+        shown.push(brightness(image));
+    }
+    assert!(shown[0] + 20 < shown[1], "{shown:?}");
+    assert_eq!(shown[1], shown[2]);
+}

@@ -2,11 +2,14 @@
 
 use super::core::parent_folder;
 use super::image_processing::LoadedImage;
+use super::types::{ImageMetadata, RawEdits};
 use super::{CameraInfo, Gallery, GalleryError, grouping};
 use crate::storage::{DynStorage, storage_read_range_sync};
 use bytes::{Bytes, BytesMut};
+use image::metadata::Orientation;
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
+use tenrankai_image::camera_raw::CameraRawEdits;
 use tenrankai_image::formats::raw::{
     RawCamera, RawPreview, exif_offset, find_preview, find_preview_in,
 };
@@ -45,6 +48,10 @@ fn decode(preview: &RawPreview, jpeg: &[u8], path: &str) -> Result<LoadedImage, 
     image
         .image
         .apply_orientation(preview.missing_orientation(jpeg));
+    finish(preview, image)
+}
+
+fn finish(preview: &RawPreview, mut image: LoadedImage) -> Result<LoadedImage, GalleryError> {
     image.jpeg_gain_map = None;
     if image.icc_profile.is_none() && preview.adobe_rgb {
         image.icc_profile = tenrankai_image::formats::raw::adobe_rgb_profile();
@@ -52,11 +59,11 @@ fn decode(preview: &RawPreview, jpeg: &[u8], path: &str) -> Result<LoadedImage, 
     Ok(image)
 }
 
-pub(crate) fn load(
+fn read_preview(
     storage: &DynStorage,
     path: &str,
     handle: &Handle,
-) -> Result<LoadedImage, GalleryError> {
+) -> Result<(RawPreview, Bytes), GalleryError> {
     let (preview, _) = find_in_storage(storage, path, handle)?;
     let jpeg = storage_read_range_sync(storage, path, preview.offset, preview.length, handle)?;
     if jpeg.len() as u64 != preview.length {
@@ -64,7 +71,58 @@ pub(crate) fn load(
             "The preview in {path} is incomplete"
         )));
     }
+    Ok((preview, jpeg))
+}
+
+pub(crate) fn load(
+    storage: &DynStorage,
+    path: &str,
+    handle: &Handle,
+) -> Result<LoadedImage, GalleryError> {
+    let (preview, jpeg) = read_preview(storage, path, handle)?;
     decode(&preview, &jpeg, path)
+}
+
+/// The preview with Camera Raw settings applied to it, in sRGB
+pub(crate) fn load_edited(
+    storage: &DynStorage,
+    path: &str,
+    edits: &CameraRawEdits,
+    handle: &Handle,
+) -> Result<LoadedImage, GalleryError> {
+    let (preview, jpeg) = read_preview(storage, path, handle)?;
+    let mut image = finish(&preview, LoadedImage::decode(&jpeg, path)?)?;
+    let orientation = preview.full_orientation(&jpeg);
+    if preview.missing_orientation(&jpeg) == Orientation::NoTransforms {
+        // The decoder has turned it, but the crop is for the image before that
+        image.image.apply_orientation(inverse(orientation));
+    }
+    let mut rgb = image.image.into_rgb8();
+    if let Some(icc) = image.icc_profile.take()
+        && let Some(converted) = tenrankai_image::icc::to_srgb(&rgb, &icc)
+    {
+        rgb = converted;
+    }
+    image.image = edits.apply(rgb.into());
+    image
+        .image
+        .apply_orientation(edited_orientation(edits, orientation));
+    Ok(image)
+}
+
+fn edited_orientation(edits: &CameraRawEdits, camera: Orientation) -> Orientation {
+    edits
+        .orientation
+        .and_then(Orientation::from_exif)
+        .unwrap_or(camera)
+}
+
+fn inverse(orientation: Orientation) -> Orientation {
+    match orientation {
+        Orientation::Rotate90 => Orientation::Rotate270,
+        Orientation::Rotate270 => Orientation::Rotate90,
+        other => other,
+    }
 }
 
 pub(crate) fn load_from_bytes(data: &[u8], path: &str) -> Result<LoadedImage, GalleryError> {
@@ -103,9 +161,32 @@ pub(crate) struct RawDetails {
     pub transformed: bool,
     pub color_profile: Option<String>,
     camera: RawCamera,
+    /// The size of the preview as it is in the file, and how to turn it
+    stored: ((u32, u32), Orientation),
 }
 
 impl RawDetails {
+    /// What to apply from an XMP file. Adobe's own DNG files can have a
+    /// preview that shows the edits already.
+    pub(crate) fn edits(&self, path: &str, xmp: &str) -> Option<RawEdits> {
+        if path.to_lowercase().ends_with(".dng") {
+            return None;
+        }
+        let ((width, height), orientation) = self.stored;
+        let settings = super::edited::applicable_edits(xmp, orientation.to_exif())?;
+        let (width, height) = settings.cropped_size(width, height);
+        let turned = edited_orientation(&settings, orientation);
+        let dimensions = if tenrankai_image::formats::swaps_axes(turned) {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        Some(RawEdits {
+            settings,
+            dimensions,
+        })
+    }
+
     pub(crate) fn captured(&self) -> Option<SystemTime> {
         let seconds = u64::from(self.camera.captured?);
         SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
@@ -140,6 +221,10 @@ fn details(storage: &DynStorage, path: &str, handle: &Handle) -> Result<RawDetai
         dimensions,
         transformed,
         color_profile,
+        stored: (
+            (preview.width, preview.height),
+            preview.full_orientation(&jpeg),
+        ),
         camera: preview.camera,
     })
 }
@@ -150,6 +235,46 @@ impl Gallery {
         let path = path.to_string();
         let handle = Handle::current();
         tokio::task::spawn_blocking(move || details(&storage, &path, &handle)).await?
+    }
+
+    /// The Camera Raw settings to apply to this image. Faces are found in the
+    /// preview as it is, so where they are hidden the edits stay out.
+    pub(crate) fn raw_edits_of(&self, path: &str) -> Option<RawEdits> {
+        if !is_raw(path) || !self.apply_raw_edits_in(parent_folder(path)) || self.hides_faces(path)
+        {
+            return None;
+        }
+        let edits = self.raw_edits.read().unwrap_or_else(|e| e.into_inner());
+        edits.get(path).cloned()
+    }
+
+    /// The size of the image as the gallery shows it
+    pub(crate) fn shown_dimensions(&self, path: &str, metadata: &ImageMetadata) -> (u32, u32) {
+        self.raw_edits_of(path)
+            .map_or(metadata.dimensions, |edits| edits.dimensions)
+    }
+
+    pub(crate) fn set_raw_edits(&self, path: &str, new: Option<&RawEdits>) {
+        if !is_raw(path) {
+            return;
+        }
+        let mut edits = self.raw_edits.write().unwrap_or_else(|e| e.into_inner());
+        match new {
+            Some(new) => edits.insert(path.to_string(), new.clone()),
+            None => edits.remove(path),
+        };
+    }
+
+    /// Call this whenever the metadata of all images was loaded.
+    pub(crate) async fn collect_raw_edits(&self) {
+        let found = self
+            .image_cache
+            .read_all()
+            .await
+            .iter()
+            .filter_map(|(path, metadata)| Some((path.clone(), metadata.raw_edits.clone()?)))
+            .collect();
+        *self.raw_edits.write().unwrap_or_else(|e| e.into_inner()) = found;
     }
 
     /// The RAW files among these that the gallery shows as images
