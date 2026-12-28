@@ -93,6 +93,10 @@ pub struct CacheQueueConfig {
 pub struct ServerConfig {
     pub host: String,
     pub port: u16,
+    /// How much of the free memory images may take while they are processed,
+    /// from 0.05 to 1
+    #[serde(default = "super::defaults::default_memory_budget_fraction")]
+    pub memory_budget_fraction: f64,
 }
 
 /// Application-level configuration

@@ -1,60 +1,82 @@
-use crate::gallery::{Gallery, GalleryError};
-use std::sync::Arc;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use crate::gallery::{Gallery, GalleryError, grouping};
+use tokio::sync::{AcquireError, OwnedSemaphorePermit};
 
-/// From this size on, only one image at a time is processed. Decoded, it takes
-/// at least 150 MB, and a 340-megapixel panorama takes 1 GB.
-const LARGE_IMAGE_PIXELS: u64 = 50_000_000;
+/// For an image that the server hasn't scanned yet
+const UNKNOWN_PIXELS: u64 = 50_000_000;
+
+/// What any image needs besides its pixels, such as the face detector
+const FIXED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The most memory that processing an image was seen to take: when many sizes
+/// are made at once, and for AVIF with a gain map in 10 bits.
+fn peak_bytes(path: &str, pixels: u64) -> u64 {
+    let extension = grouping::get_extension(path).map(str::to_lowercase);
+    let bytes_per_pixel = match extension.as_deref() {
+        Some("jpg" | "jpeg" | "webp" | "gif") => 7,
+        Some("avif") => 64,
+        _ => 14,
+    };
+    pixels
+        .saturating_mul(bytes_per_pixel)
+        .saturating_add(FIXED_BYTES)
+}
 
 /// Held while an image is processed
 pub(crate) struct ImagePermit {
-    _large: Option<OwnedSemaphorePermit>,
+    _memory: super::Reservation,
     _pool: OwnedSemaphorePermit,
 }
 
 impl Gallery {
-    /// Wait for a place in the processing pool. A very large image first waits
-    /// for the other ones, and meanwhile takes no place from smaller images.
+    /// Wait until there is enough memory for an image, and then for a place in
+    /// the processing pool, so that it doesn't hold up videos and downloads
+    /// while it waits for memory.
     pub(crate) async fn image_permit(&self, path: &str) -> Result<ImagePermit, GalleryError> {
-        let acquire = async |semaphore: &Arc<Semaphore>| {
-            semaphore.clone().acquire_owned().await.map_err(|_| {
-                GalleryError::ProcessingError("Image processing semaphore closed".to_string())
-            })
+        let closed = |_: AcquireError| {
+            GalleryError::ProcessingError("Image processing semaphore closed".to_string())
         };
-        let large = self
+        let pixels = self
             .image_cache
             .read_all()
             .await
             .get(path)
-            .is_some_and(|metadata| {
-                let (width, height) = metadata.dimensions;
-                u64::from(width) * u64::from(height) >= LARGE_IMAGE_PIXELS
-            });
+            .map(|metadata| u64::from(metadata.dimensions.0) * u64::from(metadata.dimensions.1))
+            .filter(|pixels| *pixels > 0)
+            .unwrap_or(UNKNOWN_PIXELS);
         Ok(ImagePermit {
-            _large: match large {
-                true => Some(acquire(&self.large_image_semaphore).await?),
-                false => None,
-            },
-            _pool: acquire(&self.image_processing_semaphore).await?,
+            _memory: self
+                .memory_budget
+                .reserve(peak_bytes(path, pixels))
+                .await
+                .map_err(closed)?,
+            _pool: self
+                .image_processing_semaphore
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(closed)?,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::MemoryBudget;
     use super::*;
     use crate::storage::FilesystemStorage;
+    use std::sync::Arc;
     use std::time::Duration;
+    use tokio::sync::Semaphore;
 
-    #[tokio::test]
-    async fn very_large_images_wait_for_each_other_but_not_for_small_ones() {
-        let directory = tempfile::tempdir().unwrap();
-        let storage = || Arc::new(FilesystemStorage::new(directory.path()));
+    async fn gallery(directory: &std::path::Path, budget: u64) -> Gallery {
+        let storage = || Arc::new(FilesystemStorage::new(directory));
         let mut gallery = Gallery::new(crate::GallerySystemConfig::default(), storage(), storage());
-        gallery.image_processing_semaphore = Arc::new(Semaphore::new(3));
+        gallery.image_processing_semaphore = Arc::new(Semaphore::new(8));
+        gallery.memory_budget = Arc::new(MemoryBudget::new(budget));
         for (path, dimensions) in [
-            ("large.jpg", (10_000, 5_000)),
-            ("small.jpg", (8_000, 6_000)),
+            ("panorama.jpg", (35_000, 10_000)),
+            ("photo.jpg", (6_000, 4_000)),
+            ("hdr.avif", (6_000, 4_000)),
         ] {
             let metadata = serde_json::from_value(serde_json::json!({ "dimensions": dimensions }));
             gallery
@@ -62,16 +84,74 @@ mod tests {
                 .insert(path.to_string(), metadata.unwrap())
                 .await;
         }
-        let wait = Duration::from_millis(50);
-        let permit = async |path| tokio::time::timeout(wait, gallery.image_permit(path)).await;
+        gallery
+    }
 
-        let first = permit("large.jpg").await.unwrap().unwrap();
-        assert!(permit("large.jpg").await.is_err());
-        let small = [permit("small.jpg").await, permit("unknown.jpg").await];
-        assert!(small.iter().all(|result| matches!(result, Ok(Ok(_)))));
-        assert!(permit("small.jpg").await.is_err());
+    #[tokio::test]
+    async fn photos_do_not_overtake_a_very_large_image_in_line() {
+        let directory = tempfile::tempdir().unwrap();
+        let gallery = Arc::new(gallery(directory.path(), 1_000_000_000).await);
+        let photos = [
+            permit(&gallery, "photo.jpg").await.unwrap(),
+            permit(&gallery, "photo.jpg").await.unwrap(),
+        ];
+        let panorama = tokio::spawn({
+            let gallery = gallery.clone();
+            async move { gallery.image_permit("panorama.jpg").await.map(drop) }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(permit(&gallery, "photo.jpg").await.is_none());
+        drop(photos);
+        panorama.await.unwrap().unwrap();
+    }
 
-        drop((first, small));
-        assert!(permit("large.jpg").await.is_ok());
+    async fn permit(gallery: &Gallery, path: &str) -> Option<ImagePermit> {
+        tokio::time::timeout(Duration::from_millis(50), gallery.image_permit(path))
+            .await
+            .ok()
+            .map(Result::unwrap)
+    }
+
+    #[tokio::test]
+    async fn images_wait_until_there_is_memory_for_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let gallery = gallery(directory.path(), 2_000_000_000).await;
+
+        // Same size, but the AVIF needs far more memory
+        let avif = permit(&gallery, "hdr.avif").await.unwrap();
+        assert!(permit(&gallery, "hdr.avif").await.is_none());
+        let photos = [
+            permit(&gallery, "photo.jpg").await.unwrap(),
+            permit(&gallery, "photo.jpg").await.unwrap(),
+        ];
+        assert!(permit(&gallery, "photo.jpg").await.is_none());
+        assert_eq!(gallery.image_processing_semaphore.available_permits(), 5);
+
+        drop(avif);
+        assert!(permit(&gallery, "unknown.jpg").await.is_some());
+        drop(photos);
+        assert!(permit(&gallery, "hdr.avif").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn photos_get_through_while_very_large_images_wait() {
+        let directory = tempfile::tempdir().unwrap();
+        let gallery = Arc::new(gallery(directory.path(), 1_000_000_000).await);
+        let wait_for_panorama = || {
+            let gallery = gallery.clone();
+            tokio::spawn(async move { gallery.image_permit("panorama.jpg").await.unwrap() })
+        };
+
+        let panorama = permit(&gallery, "panorama.jpg").await.unwrap();
+        assert!(permit(&gallery, "photo.jpg").await.is_some());
+
+        let [second, third] = [wait_for_panorama(), wait_for_panorama()];
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(permit(&gallery, "photo.jpg").await.is_some());
+        assert!(!second.is_finished() && !third.is_finished());
+
+        drop(panorama);
+        drop(second.await.unwrap());
+        drop(third.await.unwrap());
     }
 }

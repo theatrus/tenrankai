@@ -250,6 +250,7 @@ cargo run -- config add-posts blog --site default --source posts/blog --url-pref
 [server]
 host = "127.0.0.1"
 port = 3000
+# memory_budget_fraction = 0.5  # Part of the free memory for processing images
 
 [app]
 name = "My Gallery"

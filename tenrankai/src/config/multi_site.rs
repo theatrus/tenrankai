@@ -90,6 +90,7 @@ mod tests {
             server: ServerConfig {
                 host: "0.0.0.0".to_string(),
                 port: 3000,
+                memory_budget_fraction: 0.5,
             },
             app: AppConfig {
                 name: "Test".to_string(),
