@@ -179,6 +179,7 @@ const GalleryPage: React.FC<GalleryPageProps> = ({
       onDeleteSuccess={handleDeleteSuccess}
       onMoveSuccess={handleMoveSuccess}
       onCopySuccess={handleCopySuccess}
+      onRenameSuccess={() => window.location.reload()}
       onCancelManage={handleCancelManage}
       toolbarMount={toolbarMount}
       gridMode={galleryData.grid_mode === 'square' ? 'square' : 'masonry'}

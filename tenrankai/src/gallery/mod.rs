@@ -13,6 +13,7 @@ mod indexing;
 mod metadata;
 pub mod metadata_sources;
 pub mod path_utils;
+pub(crate) mod rename;
 mod task_deduplicator;
 mod types;
 pub(crate) mod video;
@@ -136,7 +137,8 @@ pub struct Gallery {
     pub(crate) fingerprints: PersistentCache<duplicates::Fingerprint>,
     /// Held while fingerprints are being made
     pub(crate) fingerprints_running: Mutex<()>,
-    /// Held while an owner's choice about duplicates is carried out
+    /// Held while an owner's choice about duplicates is carried out, or an
+    /// image is renamed
     pub(crate) duplicates_lock: Mutex<()>,
     /// The face checks that the cached files of an image were made with, and
     /// when the sidecar was last read

@@ -4,7 +4,11 @@ import { http, HttpResponse } from 'msw';
 import { ManageToolbar } from '@components/Gallery/ManageToolbar';
 import { server } from '../../mocks/server';
 
-function renderToolbar(galleryPath: string) {
+function renderToolbar(
+  galleryPath: string,
+  selected = ['photo.jpg'],
+  onRenameSuccess: () => void = vi.fn()
+) {
   server.use(
     http.get('/_admin/api/sites/:site/galleries/:gallery/folders', () =>
       HttpResponse.json({
@@ -22,11 +26,12 @@ function renderToolbar(galleryPath: string) {
     <ManageToolbar
       galleryName="main"
       galleryPath={galleryPath}
-      selectedImages={new Set(['photo.jpg'])}
+      selectedImages={new Set(selected)}
       onHideSuccess={vi.fn()}
       onDeleteSuccess={vi.fn()}
       onMoveSuccess={onMoveSuccess}
       onCopySuccess={vi.fn()}
+      onRenameSuccess={onRenameSuccess}
       onCancel={vi.fn()}
     />
   );
@@ -75,5 +80,65 @@ describe('ManageToolbar folder picker', () => {
 
     await waitFor(() => expect(onMoveSuccess).toHaveBeenCalledWith(1));
     expect(target).toBe('_root');
+  });
+});
+
+describe('ManageToolbar rename', () => {
+  afterEach(cleanup);
+
+  it('needs exactly one image', () => {
+    renderToolbar('trips', ['a.jpg', 'b.jpg']);
+    expect(screen.getByRole('button', { name: 'Rename' })).toBeDisabled();
+  });
+
+  it.each([
+    ['IMG_1_v2.jpg', 'IMG_1', '.jpg'],
+    ['clip_v2.mov', 'clip_v2', '.mov'],
+  ])('offers the name of %s without version and extension', async (file, name, extension) => {
+    let sent: unknown;
+    server.use(
+      http.get('/api/gallery/main/image/:path', () =>
+        HttpResponse.json({
+          image: { name: file, media_kind: file.endsWith('.mov') ? 'video' : 'image' },
+        })
+      ),
+      http.post('/_admin/api/galleries/main/images/rename', async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ success: true, path: 'x' });
+      })
+    );
+    const onRenameSuccess = vi.fn();
+    renderToolbar('trips', ['3f601x'], onRenameSuccess);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    const input = await screen.findByLabelText('New name');
+    expect(input).toHaveValue(name);
+    expect(screen.getByText(extension)).toBeInTheDocument();
+    const buttons = screen.getAllByRole('button', { name: 'Rename' });
+    const confirm = buttons[buttons.length - 1];
+    expect(confirm).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: ' Pier ' } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(onRenameSuccess).toHaveBeenCalled());
+    expect(sent).toEqual({ path: '3f601x', new_name: 'Pier' });
+  });
+
+  it('shows why a name is refused', async () => {
+    server.use(
+      http.get('/api/gallery/main/image/:path', () => HttpResponse.json({ image: { name: 'photo.jpg' } })),
+      http.post('/_admin/api/galleries/main/images/rename', () =>
+        HttpResponse.json({ error: 'Another image in this folder is called Pier' }, { status: 400 })
+      )
+    );
+    const onRenameSuccess = vi.fn();
+    renderToolbar('trips', ['photo.jpg'], onRenameSuccess);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    const input = await screen.findByLabelText('New name');
+    fireEvent.change(input, { target: { value: 'Pier' } });
+    fireEvent.submit(input);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /^Another image in this folder is called Pier$/
+    );
+    expect(onRenameSuccess).not.toHaveBeenCalled();
   });
 });

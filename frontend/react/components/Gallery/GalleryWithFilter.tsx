@@ -22,6 +22,7 @@ interface GalleryWithFilterProps {
   onDeleteSuccess: (deletedPaths: string[]) => void;
   onMoveSuccess: (movedCount: number) => void;
   onCopySuccess: (copiedCount: number) => void;
+  onRenameSuccess: () => void;
   onCancelManage: () => void;
   toolbarMount?: HTMLElement | null;
   gridMode?: GridMode;
@@ -46,6 +47,7 @@ export const GalleryWithFilter: React.FC<GalleryWithFilterProps> = ({
   onDeleteSuccess,
   onMoveSuccess,
   onCopySuccess,
+  onRenameSuccess,
   onCancelManage,
   toolbarMount,
   gridMode = 'masonry',
@@ -195,6 +197,7 @@ export const GalleryWithFilter: React.FC<GalleryWithFilterProps> = ({
           onDeleteSuccess={onDeleteSuccess}
           onMoveSuccess={onMoveSuccess}
           onCopySuccess={onCopySuccess}
+          onRenameSuccess={onRenameSuccess}
           onCancel={onCancelManage}
           sortOrder={sortOrder}
           sortDirection={sortDirection}

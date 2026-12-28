@@ -1699,6 +1699,89 @@ async fn test_all_files_of_a_hidden_image_are_hidden() {
     }
 }
 
+#[tokio::test]
+async fn test_renamed_images_have_a_new_address_and_stay_hidden() {
+    for indexing in [ImageIndexingMode::Filename, ImageIndexingMode::UniqueId] {
+        let temp_dir = TempDir::new().unwrap();
+        let mut config = create_admin_config_with_users(&temp_dir);
+        config.galleries.as_mut().unwrap()[0].image_indexing = indexing;
+        let site_dir = temp_dir.path().join("config.d/sites/test");
+        std::fs::create_dir_all(&site_dir).unwrap();
+        std::fs::write(site_dir.join("site.toml"), "").unwrap();
+        config.config_storage = Some(temp_dir.path().join("config.d").display().to_string());
+
+        let trip = temp_dir.path().join("photos/trip");
+        std::fs::create_dir_all(&trip).unwrap();
+        create_test_images(&trip, 2);
+        std::fs::write(
+            trip.join("_folder.md"),
+            "+++\nhidden_images = [\"test_001.jpg\"]\n+++\n",
+        )
+        .unwrap();
+        let server = TestServer::new(create_app(config, None).await);
+        // The images as an admin sees them, by path: what the page sends
+        let images = async || -> Vec<String> {
+            let folder = server
+                .get("/api/gallery/main/data/trip")
+                .add_header(header::COOKIE, admin_cookie())
+                .await;
+            folder.json::<serde_json::Value>()["images"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|image| image["path"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let status = async |path: &str, admin: bool| {
+            let path = path.replace(' ', "%20");
+            let mut request = server.get(&format!("/gallery/_image/{path}/thumbnail"));
+            if admin {
+                request = request.add_header(header::COOKIE, admin_cookie());
+            }
+            request.await.status_code()
+        };
+
+        let rename = "/_admin/api/galleries/main/images/rename";
+        for path in images().await {
+            let hidden = status(&path, false).await == StatusCode::NOT_FOUND;
+            let new_name = if hidden { "Quiet bay" } else { "Pier" };
+            let request = serde_json::json!({"path": path, "new_name": new_name});
+            server
+                .post(rename)
+                .json(&request)
+                .await
+                .assert_status_unauthorized();
+            let response = server
+                .post(rename)
+                .add_header(header::COOKIE, admin_cookie())
+                .json(&request)
+                .await;
+            response.assert_status_ok();
+            let response = response.json::<serde_json::Value>();
+            let new_path = response["path"].as_str().unwrap();
+            assert_ne!(new_path, path);
+            assert!(images().await.contains(&new_path.to_string()));
+            assert_eq!(status(&path, true).await, StatusCode::NOT_FOUND);
+            assert_eq!(status(new_path, true).await, StatusCode::OK);
+            let expected = if hidden {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            };
+            assert_eq!(status(new_path, false).await, expected);
+
+            let again = server
+                .post(rename)
+                .add_header(header::COOKIE, admin_cookie())
+                .json(&serde_json::json!({"path": new_path, "new_name": "a/b"}))
+                .await;
+            again.assert_status_bad_request();
+        }
+        assert!(trip.join("Pier.jpg").exists() && trip.join("Quiet bay.jpg").exists());
+        assert_eq!(images().await.len(), 2);
+    }
+}
+
 // ============================================================================
 // Search
 // ============================================================================

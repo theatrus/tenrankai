@@ -233,7 +233,31 @@ impl Gallery {
         kept.kept
             .retain(|known| !known.iter().all(|path| paths.contains(path)));
         kept.kept.push(paths);
-        let content = toml_edit::ser::to_string_pretty(&kept)
+        self.write_kept(&kept).await
+    }
+
+    /// Keep what was decided about images that have new names now. The caller
+    /// holds `duplicates_lock`.
+    pub(super) async fn rename_in_kept(
+        &self,
+        renamed: &[(String, String)],
+    ) -> Result<(), ChoiceError> {
+        let mut kept = self.read_kept().await?;
+        let mut changed = false;
+        for path in kept.kept.iter_mut().flatten() {
+            if let Some((_, new)) = renamed.iter().find(|(old, _)| old == path) {
+                path.clone_from(new);
+                changed = true;
+            }
+        }
+        if changed {
+            self.write_kept(&kept).await?;
+        }
+        Ok(())
+    }
+
+    async fn write_kept(&self, kept: &Kept) -> Result<(), ChoiceError> {
+        let content = toml_edit::ser::to_string_pretty(kept)
             .map_err(|e| ChoiceError::Failed(e.to_string()))?;
         self.source_storage
             .write(KEPT_FILE, content.into_bytes().into())

@@ -24,6 +24,23 @@
     font-weight: bold;
 }
 
+/* The buttons don't fit on a phone, so scroll to the others */
+@media (max-width: 768px) {
+    .manage-toolbar {
+        gap: 8px;
+        overflow-x: auto;
+    }
+
+    .manage-toolbar .btn {
+        flex-shrink: 0;
+    }
+
+    .manage-count {
+        flex-shrink: 0;
+        white-space: nowrap;
+    }
+}
+
 /* Button variants for manage mode */
 .btn-danger {
     background: #dc3545;
@@ -194,6 +211,29 @@
     gap: 12px;
     justify-content: center;
     margin-top: 20px;
+}
+
+.rename-field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0 16px;
+}
+
+.rename-field input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    background: white;
+    color: #333;
+    font: inherit;
+}
+
+.modal-content label,
+.rename-field span {
+    color: #333;
 }
 
 /* Sort Order Control */
