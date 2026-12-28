@@ -2081,6 +2081,82 @@ can_see_tags = true
 }
 
 #[tokio::test]
+async fn test_search_by_type() {
+    use image::{Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    let gallery = &mut config.galleries.as_mut().unwrap()[0];
+    gallery.search = true;
+    gallery.video = Some(Default::default());
+    let photos_dir = std::path::PathBuf::from(&gallery.source_directory);
+    create_tagged_images(
+        &photos_dir,
+        &[
+            ("boat.jpg", ""),
+            ("pier.JPEG", ""),
+            ("still.gif", ""),
+            ("type.png", ""),
+        ],
+    );
+    let file = std::fs::File::create(photos_dir.join("moving-boat.gif")).unwrap();
+    let frame = |color| Frame::new(RgbaImage::from_pixel(20, 20, Rgba(color)));
+    GifEncoder::new(file)
+        .encode_frames([frame([255, 0, 0, 255]), frame([0, 0, 255, 255])])
+        .unwrap();
+    std::fs::write(photos_dir.join("boat.dng"), "raw").unwrap();
+    std::fs::write(photos_dir.join("clip.mp4"), "video").unwrap();
+
+    let server = TestServer::new(create_app(config, None).await);
+    let names = [
+        "boat.jpg",
+        "clip.mp4",
+        "moving-boat.gif",
+        "pier.JPEG",
+        "still.gif",
+        "type.png",
+    ];
+    let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
+    let search = async |query: &str, admin: bool| {
+        let mut request = server.get("/gallery/_search").add_query_param("q", query);
+        if admin {
+            request = request.add_header(header::COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        }
+        let html = request.await.text();
+        let found = names.into_iter().filter(|name| html.contains(name));
+        found.collect::<Vec<_>>()
+    };
+
+    // The rescan that reads the images doesn't run here, but their pages do.
+    for name in ["moving-boat.gif", "still.gif"] {
+        let page = server.get(&format!("/gallery/detail/{name}")).await;
+        assert_eq!(page.status_code(), StatusCode::OK, "{name}");
+    }
+
+    let gifs = vec!["moving-boat.gif", "still.gif"];
+    for (query, expected) in [
+        ("type:gif", gifs.clone()),
+        ("TYPE:GIF", gifs),
+        ("type:gif type:animated", vec!["moving-boat.gif"]),
+        ("type:animated", vec!["moving-boat.gif"]),
+        ("boat type:jpg", vec!["boat.jpg"]),
+        ("type:jpeg", vec!["boat.jpg", "pier.JPEG"]),
+        ("type:video", vec!["clip.mp4"]),
+        ("type:image type:mp4", vec![]),
+        ("type:nothing", vec![]),
+        ("type:", vec!["type.png"]),
+        ("type", vec!["type.png"]),
+    ] {
+        assert_eq!(search(query, false).await, expected, "{query}");
+    }
+    // Only people who may download RAW files know which images have one.
+    for query in ["type:raw", "type:dng"] {
+        assert_eq!(search(query, true).await, ["boat.jpg"], "{query}");
+        assert!(search(query, false).await.is_empty(), "{query}");
+    }
+}
+
+#[tokio::test]
 async fn test_search_leaves_out_filenames_that_are_not_shown() {
     use tenrankai::config::ImageIndexingMode;
 

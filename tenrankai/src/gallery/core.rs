@@ -1,3 +1,4 @@
+use super::grouping::{get_extension, is_raw_extension};
 use super::{Gallery, GalleryError, GalleryItem, ImageInfo};
 use crate::metadata_storage::{WordMatch, has_word, normalize_text};
 use pulldown_cmark::{Parser, html};
@@ -20,6 +21,32 @@ struct ViewableImage {
     /// Titles of its folder and the ones above, in lower case. Without the
     /// folders that the user may not view.
     folder_titles: std::sync::Arc<str>,
+    /// Extensions of its RAW files, if the user may download them
+    raw_formats: Vec<String>,
+}
+
+/// The types in a search, such as "gif" for `type:gif`, and the rest of it
+fn split_types(query: &str) -> (Vec<String>, String) {
+    let mut types = Vec::new();
+    let mut rest = Vec::new();
+    for part in query.split_whitespace() {
+        match part.split_once(':') {
+            Some((key, kind)) if key.eq_ignore_ascii_case("type") && !kind.is_empty() => {
+                types.push(kind.to_lowercase());
+            }
+            _ => rest.push(part),
+        }
+    }
+    (types, rest.join(" "))
+}
+
+/// One name for extensions that mean the same format
+fn format_name(extension: &str) -> &str {
+    match extension {
+        "jpeg" => "jpg",
+        "heif" => "heic",
+        other => other,
+    }
 }
 
 /// Folders that a user may view, with their titles
@@ -422,13 +449,18 @@ impl Gallery {
                     };
                     (subfolder, path.clone())
                 }));
-                let images: Vec<String> = if cached.image_groups.is_empty() {
-                    cached.images.clone()
+                let images: Vec<(String, Vec<String>)> = if cached.image_groups.is_empty() {
+                    let images = cached.images.iter();
+                    images.map(|path| (path.clone(), Vec::new())).collect()
                 } else {
                     cached
                         .image_groups
                         .iter()
-                        .map(|group| group.primary_path.clone())
+                        .map(|group| {
+                            let raw_files = group.raw_files.iter();
+                            let raw_formats = raw_files.map(|raw| raw.format.to_lowercase());
+                            (group.primary_path.clone(), raw_formats.collect())
+                        })
                         .collect()
                 };
                 let config = cached.metadata.as_ref().map(|m| m.config.clone());
@@ -468,7 +500,7 @@ impl Gallery {
                 keyword: permissions.can_see_ai_analysis,
                 caption: true,
             };
-            for image in images {
+            for (image, raw_formats) in images {
                 if !permissions.can_see_hidden && config.as_ref().is_some_and(|c| c.hides(&image)) {
                     continue;
                 }
@@ -482,6 +514,11 @@ impl Gallery {
                     show_date: !is_video || permissions.can_see_exact_dates,
                     places,
                     folder_titles: folder_titles.clone(),
+                    raw_formats: if permissions.can_download_raw {
+                        raw_formats
+                    } else {
+                        Vec::new()
+                    },
                 });
             }
         }
@@ -534,11 +571,32 @@ impl Gallery {
         Ok(self.build_found_items(images).await)
     }
 
+    /// Whether an image is of a type that people can search for: `image`,
+    /// `video`, `raw`, `animated`, or a file extension.
+    async fn has_type(&self, image: &ViewableImage, kind: &str) -> bool {
+        let extension = get_extension(&image.path)
+            .unwrap_or_default()
+            .to_lowercase();
+        match kind {
+            "image" => !tenrankai_video::is_video_path(&image.path),
+            "video" => tenrankai_video::is_video_path(&image.path),
+            "raw" => !image.raw_formats.is_empty() || is_raw_extension(&extension),
+            "animated" => self.animation_seconds(&image.path).await.is_some(),
+            _ => {
+                format_name(&extension) == format_name(kind)
+                    || image.raw_formats.iter().any(|format| format == kind)
+            }
+        }
+    }
+
     /// The images that have every word of `query` somewhere: in a tag, an AI
     /// keyword, the caption, the filename or the title of a folder they are
     /// in. A word also finds longer words that start with it. Only places
     /// that `user` may see count, for each word, so that a search can't tell
     /// what is in the others.
+    ///
+    /// A word like `type:gif` leaves out images of other types, see
+    /// [`Self::has_type`].
     ///
     /// `within` is the folder to search, with the ones below it. If `user`
     /// may not view it or it isn't listed, this searches the whole gallery.
@@ -548,16 +606,26 @@ impl Gallery {
         within: &str,
         user: Option<&str>,
     ) -> Result<Found, GalleryError> {
-        let mut words = crate::metadata_storage::words(query);
+        let (types, query) = split_types(query);
+        let mut words = crate::metadata_storage::words(&query);
         words.sort();
         words.dedup();
-        if words.is_empty() {
+        if words.is_empty() && types.is_empty() {
             return Ok(Found::default());
         }
         let show_filenames =
             self.config.image_indexing == crate::config::ImageIndexingMode::Filename;
 
-        let (mut images, titles) = self.viewable_images(user).await;
+        let (viewable, titles) = self.viewable_images(user).await;
+        let mut images = Vec::with_capacity(viewable.len());
+        'images: for image in viewable {
+            for kind in &types {
+                if !self.has_type(&image, kind).await {
+                    continue 'images;
+                }
+            }
+            images.push(image);
+        }
         // Versions of an image share its tags, but have captions of their own.
         let mut paths = Vec::with_capacity(images.len());
         for image in &images {
@@ -567,7 +635,11 @@ impl Gallery {
             }
             paths.push(image.path.clone());
         }
-        let found = self.user_metadata_storage.find_words(&words, paths).await?;
+        let found = if words.is_empty() {
+            Default::default()
+        } else {
+            self.user_metadata_storage.find_words(&words, paths).await?
+        };
         images.retain(|image| {
             let shared = found.get(&image.metadata_path());
             let own = found.get(&image.path);
