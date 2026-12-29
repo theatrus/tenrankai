@@ -6,6 +6,7 @@ pub(crate) mod duplicates;
 mod error;
 mod exports;
 mod faces;
+mod file_jobs;
 mod folder_file;
 mod folder_settings;
 pub mod grouping;
@@ -14,6 +15,7 @@ pub mod image_processing;
 mod indexing;
 mod metadata;
 pub mod metadata_sources;
+pub(crate) mod moves;
 pub mod path_utils;
 pub(crate) mod raw_preview;
 pub mod raw_render;
@@ -59,21 +61,38 @@ use self::task_deduplicator::TaskDeduplicator;
 
 pub type SharedGallery = Arc<Gallery>;
 
+const NEW_IMAGES_FILE: &str = "new_images.json";
+
 /// Images that a rescan or an upload has added, for whoever listens
 #[derive(Default)]
 pub(crate) struct NewImages {
-    /// None until someone listens
-    paths: std::sync::Mutex<Option<Vec<String>>>,
+    state: std::sync::Mutex<NewImagesState>,
     added: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct NewImagesState {
+    /// None until someone listens
+    paths: Option<Vec<String>>,
+    /// Taken, but not done yet
+    in_work: Vec<String>,
+    /// From before a restart
+    restored: Vec<String>,
+    /// What the file says
+    saved: Vec<String>,
 }
 
 impl NewImages {
     pub(crate) fn listen(&self) {
-        self.lock().get_or_insert_default();
+        let mut state = self.lock();
+        let restored = std::mem::take(&mut state.restored);
+        state.paths.get_or_insert_default().extend(restored);
+        drop(state);
+        self.add([]);
     }
 
     pub(crate) fn add(&self, new: impl IntoIterator<Item = String>) {
-        if let Some(paths) = self.lock().as_mut() {
+        if let Some(paths) = self.lock().paths.as_mut() {
             paths.extend(new);
             if !paths.is_empty() {
                 self.added.notify_one();
@@ -86,15 +105,52 @@ impl NewImages {
     }
 
     pub(crate) fn has_any(&self) -> bool {
-        self.lock().as_ref().is_some_and(|paths| !paths.is_empty())
+        (self.lock().paths.as_ref()).is_some_and(|paths| !paths.is_empty())
     }
 
+    /// Say [`Self::done`] when these are done.
     pub(crate) fn take(&self) -> Vec<String> {
-        self.lock().as_mut().map(std::mem::take).unwrap_or_default()
+        let mut state = self.lock();
+        let paths = state.paths.as_mut().map(std::mem::take).unwrap_or_default();
+        state.in_work.clone_from(&paths);
+        paths
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Vec<String>>> {
-        self.paths
+    pub(crate) fn done(&self) {
+        self.lock().in_work.clear();
+    }
+
+    /// Remember those that nobody is done with, to go on after a restart
+    pub(crate) async fn save(&self, storage: &DynStorage) -> Result<(), GalleryError> {
+        let unfinished = {
+            let state = self.lock();
+            let Some(paths) = &state.paths else {
+                return Ok(());
+            };
+            let unfinished: Vec<String> = state.in_work.iter().chain(paths).cloned().collect();
+            if unfinished == state.saved {
+                return Ok(());
+            }
+            unfinished
+        };
+        let content = serde_json::to_vec(&unfinished)?;
+        storage.write(NEW_IMAGES_FILE, content.into()).await?;
+        self.lock().saved = unfinished;
+        Ok(())
+    }
+
+    pub(crate) async fn load(&self, storage: &DynStorage) {
+        let paths: Vec<String> = match storage.read(NEW_IMAGES_FILE).await {
+            Ok(content) => serde_json::from_slice(&content).unwrap_or_default(),
+            Err(_) => return,
+        };
+        let mut state = self.lock();
+        state.saved.clone_from(&paths);
+        state.restored = paths;
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, NewImagesState> {
+        self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -143,9 +199,8 @@ pub struct Gallery {
     pub(crate) fingerprints: PersistentCache<duplicates::Fingerprint>,
     /// Held while fingerprints are being made
     pub(crate) fingerprints_running: Mutex<()>,
-    /// Held while an owner's choice about duplicates is carried out, or an
-    /// image is renamed
-    pub(crate) duplicates_lock: Mutex<()>,
+    /// Held while files are moved, copied, renamed or deleted
+    pub(crate) file_changes: Arc<Mutex<()>>,
     /// The face checks that the cached files of an image were made with, and
     /// when the sidecar was last read
     pub(crate) face_checks_applied:
@@ -216,7 +271,7 @@ impl Gallery {
         Self {
             fingerprints: PersistentCache::new("fingerprints.json"),
             fingerprints_running: Mutex::new(()),
-            duplicates_lock: Mutex::new(()),
+            file_changes: Default::default(),
             face_checks_applied: RwLock::new(std::collections::HashMap::new()),
             saving_face_checks: Mutex::new(()),
             folder_settings: Default::default(),
@@ -548,6 +603,9 @@ impl Gallery {
             }
         }
 
+        // It stops after the current file, and the next start finishes it
+        drop(self.file_changes.lock().await);
+
         // Wait for blocking image tasks and queue-dispatched video jobs to complete
         let mut wait_count = 0;
         loop {
@@ -598,5 +656,34 @@ impl Drop for BlockingTaskGuard {
     fn drop(&mut self) {
         self.counter
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod new_images_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn new_images_are_remembered_until_they_are_done() {
+        let cache = tempfile::tempdir().unwrap();
+        let storage: DynStorage = Arc::new(crate::storage::FilesystemStorage::new(cache.path()));
+        let after_restart = async || {
+            let images = NewImages::default();
+            images.load(&storage).await;
+            images.listen();
+            images
+        };
+        let images = after_restart().await;
+        images.add(["a.jpg".to_string(), "b.jpg".to_string()]);
+        assert_eq!(images.take().len(), 2);
+        images.add(["c.jpg".to_string()]);
+        images.save(&storage).await.unwrap();
+
+        let images = after_restart().await;
+        images.added().await;
+        assert_eq!(images.take(), ["a.jpg", "b.jpg", "c.jpg"]);
+        images.done();
+        images.save(&storage).await.unwrap();
+        assert!(!after_restart().await.has_any());
     }
 }

@@ -4,6 +4,7 @@
 use super::{
     Gallery, GalleryError,
     core::parent_folder,
+    file_jobs::{FileCopy, FileGroup, FileJob, FolderEntry, Outcome, Reorder},
     grouping::{
         FileEntry, canonical_metadata_path, extract_base_name, extract_version_number, get_stem,
         listed_folder,
@@ -98,7 +99,7 @@ pub(crate) fn is_sidecar(file: &str) -> bool {
     })
 }
 
-fn in_folder(folder: &str, name: &str) -> String {
+pub(super) fn in_folder(folder: &str, name: &str) -> String {
     if folder.is_empty() {
         name.to_string()
     } else {
@@ -181,8 +182,7 @@ impl Gallery {
         path: &str,
         new_name: &str,
     ) -> Result<Renamed, RenameError> {
-        // The page with duplicates also moves details and deletes images
-        let _one_at_a_time = self.duplicates_lock.lock().await;
+        let turn = self.change_files().await?;
         let storage = &self.source_storage;
         let new_name = new_name.trim();
         let filename = file_name(path);
@@ -265,9 +265,11 @@ impl Gallery {
             }
         }
 
-        // A hidden image stays hidden at its new place, so say that first
-        let mut folder_file = self.read_folder_file(&folder).await?;
-        let config = folder_file.config().map_err(RenameError::Refused)?;
+        let config = self
+            .read_folder_file(&folder)
+            .await?
+            .config()
+            .map_err(RenameError::Refused)?;
         let new_entry = |entry: &String| {
             let same = tenrankai_video::is_video_path(entry) == is_video
                 && if is_video {
@@ -277,60 +279,87 @@ impl Gallery {
                 };
             same.then(|| new_path(entry))
         };
-        let new_hidden: Vec<String> = config.hidden_images.iter().filter_map(new_entry).collect();
-        if !new_hidden.is_empty() {
-            let mut both = config.hidden_images.clone();
-            both.extend(new_hidden);
-            folder_file.set_list("hidden_images", &both);
-            self.write_folder_file(&folder, &folder_file).await?;
-        }
-
-        // The sidecars first: they can hold which faces to hide
-        let all: Vec<&(String, String)> = sidecars.iter().chain(&files).collect();
-        if let Err(e) = self.copy_renamed(&all, &files).await {
-            for (_, new) in &all {
-                if let Err(e) = storage.delete(new).await
-                    && !matches!(e, StorageError::NotFound(_))
-                {
-                    warn!("Failed to delete {new} after a failed rename: {e}");
-                }
-            }
-            if folder_file.settings.contains_key("hidden_images") {
-                folder_file.set_list("hidden_images", &config.hidden_images);
-                self.write_folder_file(&folder, &folder_file).await?;
-            }
-            return Err(e);
-        }
-
-        let renamed_list = |list: &[String]| -> Vec<String> {
-            list.iter()
-                .map(|entry| new_entry(entry).unwrap_or_else(|| entry.clone()))
-                .collect()
+        let entry = |name: String| FolderEntry {
+            folder: folder.clone(),
+            name,
         };
-        // The gallery has to show what is there now, also if this failed
-        let deleted = self.delete_old_names(&files, &sidecars).await;
-        // A file that is still there has to stay hidden
-        if deleted.is_ok()
-            && (config.hidden_images.iter())
-                .chain(&config.custom_order)
-                .any(|entry| new_entry(entry).is_some())
-        {
-            folder_file.set_list("hidden_images", &renamed_list(&config.hidden_images));
-            folder_file.set_list("custom_order", &renamed_list(&config.custom_order));
-            self.write_folder_file(&folder, &folder_file).await?;
+        let hidden = (config.hidden_images.iter()).filter(|entry| new_entry(entry).is_some());
+        let ordered = config.custom_order.iter();
+        let mut group = FileGroup {
+            name: path.to_string(),
+            is_move: true,
+            hide: (config.hidden_images.iter())
+                .filter_map(new_entry)
+                .map(entry)
+                .collect(),
+            unhide: hidden.cloned().map(entry).collect(),
+            reorder: ordered
+                .filter_map(|old| {
+                    Some(Reorder {
+                        folder: folder.clone(),
+                        old: old.clone(),
+                        new: new_entry(old)?,
+                    })
+                })
+                .collect(),
+            gone: files.iter().map(|(old, _)| old.clone()).collect(),
+            forget: (files.iter())
+                .map(|(old, _)| canonical_metadata_path(old))
+                .collect(),
+            renamed: files.clone(),
+            ..Default::default()
+        };
+        // The sidecars first: they can hold which faces to hide
+        let new_paths: HashMap<&str, &str> = files
+            .iter()
+            .map(|(old, new)| (old.as_str(), new.as_str()))
+            .collect();
+        for (old, new) in sidecars.iter().chain(&files) {
+            let mut content = None;
+            if old.ends_with(".toml")
+                && let Ok(old_content) = storage.read_to_string(old).await
+            {
+                content = with_new_version_paths(&old_content, &new_paths);
+            }
+            group.copies.push(FileCopy {
+                from: old.clone(),
+                to: new.clone(),
+                content,
+                replace: false,
+            });
         }
-        if let Err(e) = self.rename_in_kept(&files).await {
-            warn!("Failed to rename {path} among the duplicates to keep: {e}");
+        for (_, new) in &files {
+            // What is known about an earlier image with this name
+            let details = canonical_metadata_path(new);
+            if let Err(e) = self.user_metadata_storage.delete(&details).await {
+                warn!("Failed to forget the details of {new}: {e}");
+            }
+            self.remove_image_cache(new).await;
         }
 
+        let job = FileJob {
+            title: format!("Renaming {path} to {}", new_path(path)),
+            groups: vec![group],
+            previews: [folder.clone()].into(),
+            ..Default::default()
+        };
+        let outcome = self.run_file_job(&turn, &job).await?.pop();
+        if let Some(Outcome::Failed(e)) = outcome {
+            return Err(GalleryError::ProcessingError(e).into());
+        }
         for (old, new) in &files {
             self.refresh_single_image_metadata(old).await?;
             self.refresh_single_image_metadata(new).await?;
         }
         self.refresh_folder_cache().await?;
         self.remove_folder_preview(&folder).await;
-
-        deleted?;
+        if let Some(Outcome::NotDeleted(files)) = outcome {
+            return Err(GalleryError::ProcessingError(format!(
+                "Failed to delete {} after copying it",
+                files.join(", ")
+            ))
+            .into());
+        }
         let path_now = new_path(path);
         info!(
             "Renamed {} to {} in gallery {}",
@@ -340,63 +369,6 @@ impl Gallery {
             path: path_now,
             files,
         })
-    }
-
-    async fn copy_renamed(
-        &self,
-        all: &[&(String, String)],
-        files: &[(String, String)],
-    ) -> Result<(), RenameError> {
-        let storage = &self.source_storage;
-        let new_paths: HashMap<&str, &str> = files
-            .iter()
-            .map(|(old, new)| (old.as_str(), new.as_str()))
-            .collect();
-        for (_, new) in files {
-            // What is known about an earlier image with this name
-            let details = canonical_metadata_path(new);
-            if let Err(e) = self.user_metadata_storage.delete(&details).await {
-                warn!("Failed to forget the details of {new}: {e}");
-            }
-            self.remove_image_cache(new).await;
-        }
-        for (old, new) in all {
-            if old.ends_with(".toml")
-                && let Ok(content) = storage.read_to_string(old).await
-                && let Some(content) = with_new_version_paths(&content, &new_paths)
-            {
-                storage.write(new, content.into_bytes().into()).await?;
-            } else {
-                storage.copy(old, new).await?;
-            }
-        }
-        Ok(())
-    }
-
-    async fn delete_old_names(
-        &self,
-        files: &[(String, String)],
-        sidecars: &[(String, String)],
-    ) -> Result<(), StorageError> {
-        let mut result = Ok(());
-        for (old, _) in files {
-            // Before its metadata goes, which says how many tiles there are
-            self.remove_image_cache(old).await;
-        }
-        for (old, _) in files.iter().chain(sidecars) {
-            if let Err(e) = self.source_storage.delete(old).await {
-                warn!("Failed to delete {old} after copying it: {e}");
-                result = Err(e);
-            }
-        }
-        // This also forgets the tags
-        for (old, _) in files {
-            let details = canonical_metadata_path(old);
-            if let Err(e) = self.user_metadata_storage.delete(&details).await {
-                warn!("Failed to forget the details of {old}: {e}");
-            }
-        }
-        result
     }
 }
 

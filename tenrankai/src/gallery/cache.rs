@@ -172,6 +172,7 @@ impl Gallery {
             warn!("Failed to load image metadata cache: {}", e);
         }
 
+        self.new_images.load(&self.cache_storage).await;
         self.collect_raw_edits().await;
         self.load_raw_renders().await;
 
@@ -393,6 +394,9 @@ impl Gallery {
     }
 
     pub(crate) async fn save_metadata_cache(&self) -> Result<(), super::GalleryError> {
+        // First, because after a restart the metadata says that they are known
+        self.new_images.save(&self.cache_storage).await?;
+
         // Save image metadata cache if dirty
         let image_saved = self
             .image_cache

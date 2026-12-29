@@ -98,7 +98,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     instance.use(Tus, {
       endpoint: `/_upload/${galleryName}`,
       chunkSize: 5 * 1024 * 1024, // 5MB chunks
-      retryDelays: [0, 1000, 3000, 5000],
+      retryDelays: [0, 1000, 3000, 5000, 10000, 20000, 30000], // Long enough for a restart
       limit: 1, // Upload one file at a time to ensure primaries complete before sidecars
       headers: {},
       onBeforeRequest: (req, file) => {

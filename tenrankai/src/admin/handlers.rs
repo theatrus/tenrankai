@@ -8,147 +8,33 @@ use axum::{
 use super::error::AdminError;
 use super::extractors::RequireAdmin;
 use super::types::*;
-use crate::cache::queue::{CacheCleanupRequest, CacheGenerationRequest};
-use crate::gallery::grouping::{FileEntry, extract_base_name};
-use crate::gallery::path_utils::{self, SidecarPaths};
+use crate::cache::queue::CacheGenerationRequest;
+use crate::gallery::path_utils;
 use crate::gallery::raw_render::RawProcessor;
-use crate::gallery::rename::{is_sidecar, sidecar_paths};
+use crate::gallery::rename::is_sidecar;
 use crate::gallery::{FolderConfig, SortDirection, SortOrder};
 use crate::permissions::types::RolePermissions;
 use crate::site::ResolvedState;
-use crate::storage::{DynStorage, StorageError};
-use futures::StreamExt;
-use std::collections::BTreeSet;
+use crate::storage::StorageError;
 
-// ============================================================================
-// Helper Functions for File Operations
-// ============================================================================
-
-/// Find all sidecar files that exist for a given image path.
-/// Returns paths that actually exist in storage.
-async fn find_existing_sidecars(storage: &DynStorage, image_path: &str) -> Vec<String> {
-    let sidecars = SidecarPaths::for_image(image_path);
-    let mut existing = Vec::new();
-
-    if storage.exists(&sidecars.toml).await.unwrap_or(false) {
-        existing.push(sidecars.toml);
-    }
-
-    // Check XMP sidecar
-    if storage.exists(&sidecars.xmp).await.unwrap_or(false) {
-        existing.push(sidecars.xmp);
-    }
-
-    // Check markdown sidecars
-    if storage
-        .exists(&sidecars.markdown_full)
+/// Finish even if the client is gone
+pub(super) async fn finish_without_client<T: Send + 'static>(
+    work: impl Future<Output = Result<T, AdminError>> + Send + 'static,
+) -> Result<T, AdminError> {
+    tokio::spawn(work)
         .await
-        .unwrap_or(false)
-    {
-        existing.push(sidecars.markdown_full);
-    }
-    if storage
-        .exists(&sidecars.markdown_replaced)
-        .await
-        .unwrap_or(false)
-    {
-        existing.push(sidecars.markdown_replaced);
-    }
-
-    existing.sort();
-    existing.dedup();
-    existing
+        .map_err(|e| AdminError::Internal(format!("Failed to finish: {e}")))?
 }
 
-/// Generate destination sidecar paths from source sidecars.
-/// Transforms source paths to destination folder while preserving sidecar type.
-fn transform_sidecar_paths(
-    source_sidecars: &[String],
-    source_image: &str,
-    dest_image: &str,
-) -> Vec<(String, String)> {
-    let source_sidecars_template = SidecarPaths::for_image(source_image);
-    let dest_sidecars_template = SidecarPaths::for_image(dest_image);
-
-    source_sidecars
-        .iter()
-        .filter_map(|src| {
-            if *src == source_sidecars_template.toml {
-                Some((src.clone(), dest_sidecars_template.toml.clone()))
-            } else if *src == source_sidecars_template.xmp {
-                Some((src.clone(), dest_sidecars_template.xmp.clone()))
-            } else if *src == source_sidecars_template.markdown_full {
-                Some((src.clone(), dest_sidecars_template.markdown_full.clone()))
-            } else if *src == source_sidecars_template.markdown_replaced {
-                Some((
-                    src.clone(),
-                    dest_sidecars_template.markdown_replaced.clone(),
-                ))
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
-/// Find the versions of an image in the `__versions` folder of `source_folder`,
-/// and their sidecars. Returns the path of each, and the one that it gets in
-/// `target_folder`, or an error if a file is there already.
-async fn find_version_files(
-    storage: &DynStorage,
-    source_folder: &str,
-    target_folder: &str,
-    filename: &str,
-) -> Result<Vec<(String, String)>, String> {
-    if tenrankai_video::is_video_path(filename) {
-        return Ok(Vec::new());
-    }
-    let versions_folder = |folder: &str| {
-        if folder.is_empty() {
-            "__versions".to_string()
-        } else {
-            format!("{}/__versions", folder)
+/// Make resized copies of new files
+async fn queue_resized(app_state: &crate::AppState, site: &str, gallery: &str, images: &[String]) {
+    if let Some(cache_queue) = app_state.cache_queue() {
+        for image in images {
+            let _ = cache_queue
+                .submit(CacheGenerationRequest::new(site, gallery, image))
+                .await;
         }
-    };
-    let source = versions_folder(source_folder);
-    let target = versions_folder(target_folder);
-    let failed = |e| format!("Failed to look for versions of {}: {}", filename, e);
-    let entries = match storage.list(&source).await {
-        Ok(entries) => entries,
-        Err(StorageError::NotFound(_)) => return Ok(Vec::new()),
-        Err(e) => return Err(failed(e)),
-    };
-
-    // The path of an entry starts at the listed folder
-    let names: BTreeSet<String> = entries
-        .into_iter()
-        .filter(|entry| !entry.is_dir)
-        .map(|entry| entry.path)
-        .collect();
-    let base_name = extract_base_name(filename);
-    let versions: Vec<&String> = names
-        .iter()
-        .filter(|name| {
-            !tenrankai_video::is_video_path(name)
-                && FileEntry::from_path(name, None, 0).is_some_and(|f| f.base_name == base_name)
-        })
-        .collect();
-    // Versions can share a sidecar
-    let sidecars: BTreeSet<String> = versions
-        .iter()
-        .flat_map(|name| sidecar_paths(name))
-        .filter(|name| names.contains(name))
-        .collect();
-
-    let mut version_files = Vec::new();
-    for name in sidecars.iter().chain(versions) {
-        let dest = format!("{}/{}", target, name);
-        if storage.exists(&dest).await.map_err(failed)? {
-            return Err(format!("File already exists at destination: {}", dest));
-        }
-        version_files.push((format!("{}/{}", source, name), dest));
     }
-    Ok(version_files)
 }
 
 /// Serve the admin SPA HTML (requires admin authentication)
@@ -2870,9 +2756,6 @@ pub async fn delete_gallery_images(
         }));
     }
 
-    let mut deleted_count = 0;
-    let mut errors = Vec::new();
-
     // Resolve URL paths to actual file paths via indexer
     let resolved_paths: Vec<String> = {
         let indexer = gallery_obj.image_indexer.read().await;
@@ -2899,43 +2782,11 @@ pub async fn delete_gallery_images(
             .collect()
     };
 
-    // Delete each resolved image from source storage
-    for file_path in &resolved_paths {
-        match gallery_obj.source_storage().delete(file_path).await {
-            Ok(()) => {
-                deleted_count += 1;
-                tracing::info!("Deleted image: {} from gallery {}", file_path, gallery);
-                gallery_obj.delete_unused_sidecars(file_path).await;
-                gallery_obj.remove_image_cache(file_path).await;
-                // Else a deleted video is prepared until the next rescan
-                gallery_obj.image_cache.remove(file_path).await;
-            }
-            Err(e) => {
-                errors.push(format!("Failed to delete {}: {}", file_path, e));
-                tracing::error!("Failed to delete image {}: {}", file_path, e);
-            }
-        }
-    }
-
-    // Refresh the folder cache to update image listings
-    if deleted_count > 0
-        && let Err(e) = gallery_obj.refresh_folder_cache().await
-    {
-        tracing::error!("Failed to refresh folder cache: {}", e);
-        errors.push(format!("Failed to refresh cache: {}", e));
-    }
-    let folders: std::collections::HashSet<&str> = resolved_paths
-        .iter()
-        .map(|path| path.rsplit_once('/').map_or("", |(folder, _)| folder))
-        .collect();
-    for folder in folders {
-        gallery_obj.remove_folder_preview(folder).await;
-    }
-
+    let done = gallery_obj.delete_images(&resolved_paths).await?;
     Ok(Json(DeleteImagesResponse {
-        success: errors.is_empty(),
-        deleted_count,
-        errors,
+        success: done.errors.is_empty(),
+        deleted_count: done.count,
+        errors: done.errors,
     }))
 }
 
@@ -2948,12 +2799,12 @@ pub async fn delete_gallery_images_resolved(
     Json(request): Json<DeleteImagesRequest>,
 ) -> Result<Json<DeleteImagesResponse>, AdminError> {
     let site = app_state.site.name.clone();
-    delete_gallery_images(
+    finish_without_client(delete_gallery_images(
         ResolvedState(app_state),
         _admin,
         Path((site, gallery)),
         Json(request),
-    )
+    ))
     .await
 }
 
@@ -3402,48 +3253,6 @@ pub async fn ensure_watermark_folder(
     }))
 }
 
-fn is_folder_file(path: &str) -> bool {
-    path_utils::filename(path) == "_folder.md"
-}
-
-/// How many files of a folder to copy or delete at once
-const PARALLEL_FILES: usize = 16;
-
-/// Delete a file, or return its path
-async fn delete_or_name<'a>(storage: &DynStorage, path: &'a str) -> Option<&'a str> {
-    let e = storage.delete(path).await.err()?;
-    tracing::warn!("Failed to delete {} from a folder: {}", path, e);
-    Some(path)
-}
-
-/// Delete files, with the `_folder.md` files at the end, in the given order.
-/// Those stay if anything else does, because they say who may see it. Returns
-/// the files that could not be deleted.
-async fn delete_folder_contents<'a>(
-    storage: &DynStorage,
-    paths: impl Iterator<Item = &'a str>,
-) -> Vec<&'a str> {
-    let (folder_files, files): (Vec<_>, Vec<_>) = paths.partition(|path| is_folder_file(path));
-    let mut deletions = Vec::new();
-    for path in files {
-        deletions.push(delete_or_name(storage, path));
-    }
-    let mut not_deleted: Vec<_> = futures::stream::iter(deletions)
-        .buffered(PARALLEL_FILES)
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .flatten()
-        .collect();
-    for path in folder_files {
-        if !not_deleted.is_empty() {
-            break;
-        }
-        not_deleted.extend(delete_or_name(storage, path).await);
-    }
-    not_deleted
-}
-
 /// Rename a folder in a gallery
 pub async fn rename_gallery_folder(
     ResolvedState(app_state): ResolvedState,
@@ -3517,119 +3326,13 @@ async fn relocate_folder(
     folder_path: &str,
     new_path: String,
 ) -> Result<Json<RenameFolderResponse>, AdminError> {
-    let gallery_obj = app_state
+    let images = app_state
         .galleries()
         .get(gallery)
-        .ok_or_else(|| AdminError::NotFound(format!("Gallery not found: {}", gallery)))?;
-    let storage = gallery_obj.source_storage();
-    let failed = |e: StorageError| AdminError::Internal(format!("Failed to move folder: {}", e));
-    let list = async |folder: &str| match storage.list_recursive(folder).await {
-        Err(StorageError::NotFound(_)) => Ok(Vec::new()),
-        result => result.map_err(failed),
-    };
-    if !list(&new_path).await?.is_empty() {
-        return Err(AdminError::BadRequest(format!(
-            "A folder named '{}' already exists there",
-            path_utils::filename(&new_path)
-        )));
-    }
-    let entries = list(folder_path).await?;
-    if entries.is_empty() {
-        return Err(AdminError::NotFound(format!(
-            "No files in folder: {}",
-            folder_path
-        )));
-    }
-
-    // The path of an entry starts at the listed folder
-    let (folders, files): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| entry.is_dir);
-    // The innermost ones first, because only an empty folder can be deleted
-    let folders_in = |parent: &str| {
-        let mut paths: Vec<String> = folders
-            .iter()
-            .map(|entry| format!("{}/{}", parent, entry.path))
-            .collect();
-        paths.push(parent.to_string());
-        paths.sort_by_key(|path| std::cmp::Reverse(path.len()));
-        paths
-    };
-    let mut files: Vec<(String, String)> = files
-        .into_iter()
-        .map(|entry| {
-            (
-                format!("{}/{}", folder_path, entry.path),
-                format!("{}/{}", new_path, entry.path),
-            )
-        })
-        .collect();
-    // These say who may see a folder. Copy them first and delete them last, so
-    // that a move that stops halfway doesn't open a private folder.
-    files.sort_by_key(|(old, _)| !is_folder_file(old));
-
-    // Delete nothing until everything is in the new folder
-    let (folder_files, other_files) =
-        files.split_at(files.partition_point(|(old, _)| is_folder_file(old)));
-    let mut copied = Vec::new();
-    for (files, parallel) in [(folder_files, 1), (other_files, PARALLEL_FILES)] {
-        let mut copies = Vec::new();
-        for (old, new) in files {
-            copies.push(storage.copy(old, new));
-        }
-        let results: Vec<_> = futures::stream::iter(copies)
-            .buffered(parallel)
-            .collect()
-            .await;
-        let mut error = None;
-        for ((_, new), result) in files.iter().zip(results) {
-            match result {
-                Ok(_) => copied.push(new.as_str()),
-                Err(e) => error = Some(e),
-            }
-        }
-        if let Some(e) = error {
-            delete_folder_contents(storage, copied.into_iter().rev()).await;
-            for folder in &folders_in(&new_path) {
-                let _ = storage.delete_directory(folder).await;
-            }
-            return Err(failed(e));
-        }
-    }
-    let old_files = files.iter().map(|(old, _)| old.as_str());
-    let not_deleted = delete_folder_contents(storage, old_files.rev()).await;
-    for folder in &folders_in(folder_path) {
-        let _ = storage.delete_directory(folder).await;
-        gallery_obj.remove_folder_preview(folder).await;
-    }
-
-    for (old, new) in &files {
-        if !gallery_obj.is_media(old) && !gallery_obj.shows_raw(old).await {
-            continue;
-        }
-        if let Some(cache_queue) = app_state.cache_queue() {
-            let _ = cache_queue
-                .submit_cleanup(CacheCleanupRequest::new(site, gallery, old))
-                .await;
-            let _ = cache_queue
-                .submit(CacheGenerationRequest::new(site, gallery, new))
-                .await;
-        } else {
-            gallery_obj.remove_image_cache(old).await;
-        }
-    }
-
-    // Refresh folder cache
-    gallery_obj
-        .refresh_folder_cache()
-        .await
-        .map_err(|e| AdminError::Internal(format!("Failed to refresh cache: {}", e)))?;
-
-    if !not_deleted.is_empty() {
-        return Err(AdminError::Internal(format!(
-            "The folder was copied, but these files are still in the old one too: {}",
-            not_deleted.join(", ")
-        )));
-    }
-
+        .ok_or_else(|| AdminError::NotFound(format!("Gallery not found: {}", gallery)))?
+        .move_folder(folder_path, &new_path)
+        .await?;
+    queue_resized(app_state, site, gallery, &images).await;
     Ok(Json(RenameFolderResponse {
         success: true,
         new_path,
@@ -3688,13 +3391,11 @@ pub async fn move_gallery_folder(
         }
     }
 
-    // Finish even if the client is gone
-    tokio::spawn(async move {
+    finish_without_client(async move {
         let site = app_state.site.name.clone();
         relocate_folder(&app_state, &site, &gallery, &folder_path, new_path).await
     })
     .await
-    .map_err(|e| AdminError::Internal(format!("Failed to move folder: {}", e)))?
 }
 
 /// Rename a folder (site-resolved version)
@@ -3705,15 +3406,13 @@ pub async fn rename_gallery_folder_resolved(
     Json(request): Json<RenameFolderRequest>,
 ) -> Result<Json<RenameFolderResponse>, AdminError> {
     let site = app_state.site.name.clone();
-    // Finish even if the client is gone
-    tokio::spawn(rename_gallery_folder(
+    finish_without_client(rename_gallery_folder(
         ResolvedState(app_state),
         admin,
         Path((site, gallery, folder_path)),
         Json(request),
     ))
     .await
-    .map_err(|e| AdminError::Internal(format!("Failed to rename folder: {}", e)))?
 }
 
 /// Move images from one folder to another
@@ -3769,20 +3468,6 @@ pub async fn move_gallery_images(
         ));
     }
 
-    // Get source folder metadata for hidden images
-    let source_metadata = gallery_obj.read_folder_metadata_full(&source_folder).await;
-    let mut source_hidden_images: Vec<String> = source_metadata
-        .as_ref()
-        .map(|m| m.config.hidden_images.clone())
-        .unwrap_or_default();
-
-    // Get target folder metadata
-    let target_metadata = gallery_obj.read_folder_metadata_full(&target_folder).await;
-    let mut target_hidden_images: Vec<String> = target_metadata
-        .as_ref()
-        .map(|m| m.config.hidden_images.clone())
-        .unwrap_or_default();
-
     // URL decode and resolve paths to actual filenames via indexer
     let filenames: Vec<(String, String)> = {
         let indexer = gallery_obj.image_indexer.read().await;
@@ -3804,174 +3489,15 @@ pub async fn move_gallery_images(
             .collect()
     };
 
-    let mut moved_count = 0;
-    let mut errors = Vec::new();
-    let storage = gallery_obj.source_storage();
-
-    for (_url_path, filename) in &filenames {
-        // Build source and destination paths
-        let source_path = if source_folder.is_empty() {
-            filename.clone()
-        } else {
-            format!("{}/{}", source_folder, filename)
-        };
-
-        let dest_path = if target_folder.is_empty() {
-            filename.clone()
-        } else {
-            format!("{}/{}", target_folder, filename)
-        };
-
-        // Check if destination already has this file
-        match storage.exists(&dest_path).await {
-            Ok(false) => {}
-            Ok(true) => {
-                errors.push(format!("File already exists at destination: {}", filename));
-                continue;
-            }
-            Err(e) => {
-                errors.push(format!("Failed to look for {}: {}", dest_path, e));
-                continue;
-            }
-        }
-
-        let version_files =
-            match find_version_files(storage, &source_folder, &target_folder, filename).await {
-                Ok(files) => files,
-                Err(e) => {
-                    errors.push(e);
-                    continue;
-                }
-            };
-
-        // Move main image file
-        if let Err(e) = storage.copy(&source_path, &dest_path).await {
-            errors.push(format!("Failed to write {}: {}", filename, e));
-            continue;
-        }
-
-        if let Err(e) = storage.delete(&source_path).await {
-            errors.push(format!(
-                "Failed to delete source {}: {} (file was copied)",
-                filename, e
-            ));
-        }
-
-        // Move sidecar files (XMP, MD)
-        let source_sidecars = find_existing_sidecars(storage, &source_path).await;
-        let sidecar_transforms =
-            transform_sidecar_paths(&source_sidecars, &source_path, &dest_path);
-
-        for (src_sidecar, dest_sidecar) in sidecar_transforms {
-            if let Ok(sidecar_data) = storage.read(&src_sidecar).await
-                && storage.write(&dest_sidecar, sidecar_data).await.is_ok()
-            {
-                let _ = storage.delete(&src_sidecar).await;
-            }
-        }
-
-        // Move version files from __versions folder
-        for (version_src, version_dest) in &version_files {
-            if let Err(e) = storage.copy(version_src, version_dest).await {
-                errors.push(format!("Failed to write {}: {}", version_dest, e));
-            } else {
-                if let Err(e) = storage.delete(version_src).await {
-                    errors.push(format!(
-                        "Failed to delete source {}: {} (file was copied)",
-                        version_src, e
-                    ));
-                }
-
-                // Queue cache cleanup/generation for version files
-                if !gallery_obj.is_media(version_src) {
-                    continue;
-                }
-                if let Some(cache_queue) = app_state.cache_queue() {
-                    let _ = cache_queue
-                        .submit_cleanup(CacheCleanupRequest::new(
-                            &site,
-                            &gallery,
-                            version_src.clone(),
-                        ))
-                        .await;
-                    let _ = cache_queue
-                        .submit(CacheGenerationRequest::new(
-                            &site,
-                            &gallery,
-                            version_dest.clone(),
-                        ))
-                        .await;
-                } else {
-                    gallery_obj.remove_image_cache(version_src).await;
-                }
-            }
-        }
-
-        // Handle hidden status - preserve it in the target folder
-        if source_metadata
-            .as_ref()
-            .is_some_and(|m| m.config.hides(filename))
-        {
-            source_hidden_images.retain(|f| f != filename);
-            if !target_hidden_images.contains(filename) {
-                target_hidden_images.push(filename.clone());
-            }
-        }
-
-        // Queue cache cleanup for old path and generation for new path
-        if let Some(cache_queue) = app_state.cache_queue() {
-            // Cleanup old cache files
-            let _ = cache_queue
-                .submit_cleanup(CacheCleanupRequest::new(&site, &gallery, &source_path))
-                .await;
-
-            // Generate cache for new path
-            let _ = cache_queue
-                .submit(CacheGenerationRequest::new(&site, &gallery, &dest_path))
-                .await;
-        } else {
-            gallery_obj.remove_image_cache(&source_path).await;
-        }
-
-        moved_count += 1;
-    }
-
-    // Update source folder's hidden_images if changed
-    if source_metadata.is_some() {
-        let original_hidden = source_metadata
-            .as_ref()
-            .map(|m| m.config.hidden_images.clone())
-            .unwrap_or_default();
-        if source_hidden_images != original_hidden {
-            update_folder_hidden_images(&gallery_obj, &source_folder, &source_hidden_images)
-                .await?;
-        }
-    }
-
-    // Update target folder's hidden_images if changed
-    if !target_hidden_images.is_empty() {
-        let original_hidden = target_metadata
-            .as_ref()
-            .map(|m| m.config.hidden_images.clone())
-            .unwrap_or_default();
-        if target_hidden_images != original_hidden {
-            update_folder_hidden_images(&gallery_obj, &target_folder, &target_hidden_images)
-                .await?;
-        }
-    }
-
-    // Refresh folder cache
-    gallery_obj
-        .refresh_folder_cache()
-        .await
-        .map_err(|e| AdminError::Internal(format!("Failed to refresh cache: {}", e)))?;
-    gallery_obj.remove_folder_preview(&source_folder).await;
-    gallery_obj.remove_folder_preview(&target_folder).await;
-
+    let filenames: Vec<String> = filenames.into_iter().map(|(_, name)| name).collect();
+    let done = gallery_obj
+        .transfer_images(&source_folder, &target_folder, &filenames, true)
+        .await?;
+    queue_resized(&app_state, &site, &gallery, &done.new).await;
     Ok(Json(MoveImagesResponse {
-        success: errors.is_empty(),
-        moved_count,
-        errors,
+        success: done.errors.is_empty(),
+        moved_count: done.count,
+        errors: done.errors,
     }))
 }
 
@@ -3983,12 +3509,12 @@ pub async fn move_gallery_images_resolved(
     Json(request): Json<MoveImagesRequest>,
 ) -> Result<Json<MoveImagesResponse>, AdminError> {
     let site = app_state.site.name.clone();
-    move_gallery_images(
+    finish_without_client(move_gallery_images(
         ResolvedState(app_state),
         admin,
         Path((site, gallery, source_folder)),
         Json(request),
-    )
+    ))
     .await
 }
 
@@ -4066,124 +3592,15 @@ pub async fn copy_gallery_images(
             .collect()
     };
 
-    let mut copied_count = 0;
-    let mut errors = Vec::new();
-    let storage = gallery_obj.source_storage();
-
-    // A copy of a hidden image is hidden too, before it is there
-    if let Some(source) = gallery_obj.read_folder_metadata_full(&source_folder).await {
-        let mut file = gallery_obj.read_folder_file(&target_folder).await?;
-        let mut hidden_images = file.config().map_err(AdminError::BadRequest)?.hidden_images;
-        let hidden_before = hidden_images.len();
-        for (_, filename) in &filenames {
-            let dest_path = if target_folder.is_empty() {
-                filename.clone()
-            } else {
-                format!("{}/{}", target_folder, filename)
-            };
-            if source.config.hides(filename)
-                && !hidden_images.contains(filename)
-                && !storage.exists(&dest_path).await.unwrap_or(false)
-            {
-                hidden_images.push(filename.clone());
-            }
-        }
-        if hidden_images.len() > hidden_before {
-            file.set_list("hidden_images", &hidden_images);
-            gallery_obj.write_folder_file(&target_folder, &file).await?;
-        }
-    }
-
-    for (_url_path, filename) in &filenames {
-        // Build source and destination paths
-        let source_path = if source_folder.is_empty() {
-            filename.clone()
-        } else {
-            format!("{}/{}", source_folder, filename)
-        };
-
-        let dest_path = if target_folder.is_empty() {
-            filename.clone()
-        } else {
-            format!("{}/{}", target_folder, filename)
-        };
-
-        // Check if destination already has this file
-        match storage.exists(&dest_path).await {
-            Ok(false) => {}
-            Ok(true) => {
-                errors.push(format!("File already exists at destination: {}", filename));
-                continue;
-            }
-            Err(e) => {
-                errors.push(format!("Failed to look for {}: {}", dest_path, e));
-                continue;
-            }
-        }
-
-        let version_files =
-            match find_version_files(storage, &source_folder, &target_folder, filename).await {
-                Ok(files) => files,
-                Err(e) => {
-                    errors.push(e);
-                    continue;
-                }
-            };
-
-        // Copy main image file
-        if let Err(e) = storage.copy(&source_path, &dest_path).await {
-            errors.push(format!("Failed to write {}: {}", filename, e));
-            continue;
-        }
-
-        // Copy sidecar files (XMP, MD)
-        let source_sidecars = find_existing_sidecars(storage, &source_path).await;
-        let sidecar_transforms =
-            transform_sidecar_paths(&source_sidecars, &source_path, &dest_path);
-
-        for (src_sidecar, dest_sidecar) in sidecar_transforms {
-            if let Ok(sidecar_data) = storage.read(&src_sidecar).await {
-                let _ = storage.write(&dest_sidecar, sidecar_data).await;
-            }
-        }
-
-        // Copy version files from __versions folder
-        for (version_src, version_dest) in &version_files {
-            if let Err(e) = storage.copy(version_src, version_dest).await {
-                errors.push(format!("Failed to write {}: {}", version_dest, e));
-            } else {
-                // Queue cache generation for version files
-                if gallery_obj.is_media(version_src)
-                    && let Some(cache_queue) = app_state.cache_queue()
-                {
-                    let _ = cache_queue
-                        .submit(CacheGenerationRequest::new(&site, &gallery, version_dest))
-                        .await;
-                }
-            }
-        }
-
-        // Queue cache generation for new path
-        if let Some(cache_queue) = app_state.cache_queue() {
-            let _ = cache_queue
-                .submit(CacheGenerationRequest::new(&site, &gallery, &dest_path))
-                .await;
-        }
-
-        copied_count += 1;
-    }
-
-    // Refresh folder cache
-    gallery_obj
-        .refresh_folder_cache()
-        .await
-        .map_err(|e| AdminError::Internal(format!("Failed to refresh cache: {}", e)))?;
-    gallery_obj.remove_folder_preview(&target_folder).await;
-
+    let filenames: Vec<String> = filenames.into_iter().map(|(_, name)| name).collect();
+    let done = gallery_obj
+        .transfer_images(&source_folder, &target_folder, &filenames, false)
+        .await?;
+    queue_resized(&app_state, &site, &gallery, &done.new).await;
     Ok(Json(CopyImagesResponse {
-        success: errors.is_empty(),
-        copied_count,
-        errors,
+        success: done.errors.is_empty(),
+        copied_count: done.count,
+        errors: done.errors,
     }))
 }
 
@@ -4195,25 +3612,13 @@ pub async fn copy_gallery_images_resolved(
     Json(request): Json<CopyImagesRequest>,
 ) -> Result<Json<CopyImagesResponse>, AdminError> {
     let site = app_state.site.name.clone();
-    copy_gallery_images(
+    finish_without_client(copy_gallery_images(
         ResolvedState(app_state),
         admin,
         Path((site, gallery, source_folder)),
         Json(request),
-    )
+    ))
     .await
-}
-
-/// Helper to update a folder's hidden_images list
-async fn update_folder_hidden_images(
-    gallery: &crate::gallery::SharedGallery,
-    folder_path: &str,
-    hidden_images: &[String],
-) -> Result<(), AdminError> {
-    let mut file = gallery.read_folder_file(folder_path).await?;
-    file.set_list("hidden_images", hidden_images);
-    gallery.write_folder_file(folder_path, &file).await?;
-    Ok(())
 }
 
 // ============================================================================

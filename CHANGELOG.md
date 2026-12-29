@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Search by type with `type:gif`, `type:raw`, `type:video`, `type:animated` and so on, alone or beside other words.
 - Rename an image in a folder's edit mode. Its versions, its RAW file, and its captions, tags and comments get the new name too.
 - Move and rename folders in edit mode, alone or together with images. Before a folder moves to where more people could see it, where its faces are no longer covered, or where images show that no owner has checked, it asks.
+- Finish what a restart interrupts: moving and renaming folders, and moving, copying, renaming and deleting images. The server writes down what it has to do before it starts, in a `__unfinished` folder in the gallery's source directory, and goes on with it after the next start.
+- Finish moving, copying, renaming and deleting images when the browser is closed before the end.
+- Hide a hidden image in the new folder before it is moved there. It could be seen until all images were moved, and stayed so if the server stopped in between.
+- Go on tagging new images after a restart. The server forgot which ones were still waiting.
+- Keep uploads whole when the server stops while it saves a part. The file could end up damaged, or never get its place when the last part was already there. The page now tries again for about a minute, long enough for a restart.
 - Leave out the "Edit" button in empty folders, where it does nothing. In folders that only have subfolders, it now selects those.
 - Add `[image_tagger]`, which finds keywords for images with a model that runs in the server, instead of OpenAI. No image leaves the server. It tags new images as soon as they are in the gallery.
 - Add `tenrankai tag-server`, which only tags images, for galleries on servers with too little memory for the model. They reach it through the new section `[image_analysis]`, which also works with other servers that speak OpenAI's Responses API.

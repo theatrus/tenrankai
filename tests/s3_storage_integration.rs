@@ -16,7 +16,7 @@
 
 use bytes::Bytes;
 use std::time::Duration;
-use tenrankai::storage::{S3Storage, Storage, StorageError};
+use tenrankai::storage::{ChunkedUpload, FilesystemStorage, S3Storage, Storage, StorageError};
 
 const MINIO_ENDPOINT: &str = "http://localhost:9000";
 const TEST_BUCKET: &str = "test-bucket";
@@ -392,4 +392,62 @@ async fn test_s3_supports_redirect() {
 
     assert!(storage.supports_redirect(), "S3 should support redirect");
     assert_eq!(storage.storage_type(), "s3");
+}
+
+/// Do each step of an upload, put its records back as if the server had
+/// stopped before it could save them, and do the step again.
+async fn upload_with_restarts(storage: &impl ChunkedUpload) {
+    let records = async || {
+        let mut records = Vec::new();
+        for entry in storage.list("__uploads").await.unwrap_or_default() {
+            let path = format!("__uploads/{}", entry.path);
+            if !path.ends_with(".data") {
+                records.push((path.clone(), storage.read(&path).await.unwrap()));
+            }
+        }
+        records
+    };
+    let put_back = async |records: Vec<(String, Bytes)>| {
+        for (path, content) in records {
+            storage.write(&path, content).await.unwrap();
+        }
+    };
+
+    const MB: usize = 1024 * 1024;
+    let content: Vec<u8> = (0..14 * MB).map(|i| (i / 1000 * 7 % 251) as u8).collect();
+    let id = storage
+        .create_upload("trip/photo.jpg", content.len() as u64, Some("image/jpeg"))
+        .await
+        .unwrap();
+    let mut offset = 0;
+    for size in [3 * MB, 4 * MB, 5 * MB, MB, MB] {
+        let part = Bytes::copy_from_slice(&content[offset..offset + size]);
+        let before = records().await;
+        for _ in 0..2 {
+            put_back(before.clone()).await;
+            let new_offset = storage.append_chunk(&id, offset as u64, part.clone()).await;
+            assert_eq!(new_offset.unwrap() as usize, offset + size);
+        }
+        offset += size;
+    }
+    let before = records().await;
+    for _ in 0..2 {
+        put_back(before.clone()).await;
+        storage.complete_upload(&id).await.unwrap();
+        assert!(storage.read("trip/photo.jpg").await.unwrap() == content);
+    }
+    assert!(storage.get_upload_info(&id).await.is_err());
+}
+
+#[tokio::test]
+async fn test_uploads_go_on_after_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    upload_with_restarts(&FilesystemStorage::new(folder.path())).await;
+
+    if !minio_available().await {
+        eprintln!("Skipping S3 test: MinIO not available");
+        return;
+    }
+    ensure_bucket_exists().await.unwrap();
+    upload_with_restarts(&create_test_storage("test-upload-restarts").await).await;
 }

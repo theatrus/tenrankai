@@ -122,6 +122,24 @@ impl Storage for FilesystemStorage {
         self.write_file(destination, &self.resolve_path(source)?)
             .await
     }
+    async fn sync(&self, path: &str) -> Result<(), StorageError> {
+        let full_path = self.resolve_path(path)?;
+        #[cfg(unix)]
+        {
+            tokio::fs::File::open(&full_path).await?.sync_all().await?;
+            if let Some(parent) = full_path.parent() {
+                tokio::fs::File::open(parent).await?.sync_all().await?;
+            }
+        }
+        #[cfg(not(unix))]
+        tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(&full_path)
+            .await?
+            .sync_all()
+            .await?;
+        Ok(())
+    }
     async fn read(&self, path: &str) -> Result<Bytes, StorageError> {
         let full_path = self.resolve_path(path)?;
         match tokio::fs::read(&full_path).await {
@@ -323,7 +341,9 @@ impl Storage for FilesystemStorage {
             .parent()
             .ok_or_else(|| StorageError::Other("missing destination parent".into()))?;
         tokio::fs::create_dir_all(parent).await?;
-        let staging = tempfile::NamedTempFile::new_in(parent)?;
+        let staging = tempfile::Builder::new()
+            .prefix(crate::STAGING_PREFIX)
+            .tempfile_in(parent)?;
         tokio::fs::copy(source, staging.path()).await?;
         staging
             .persist(&destination)
@@ -476,7 +496,10 @@ impl FilesystemStorage {
         let meta_path = self.upload_meta_path(&info.upload_id);
         let content = serde_json::to_string_pretty(info)
             .map_err(|e| StorageError::Other(format!("Failed to serialize upload info: {}", e)))?;
-        tokio::fs::write(&meta_path, content).await?;
+        // Never there in part
+        let part = self.uploads_dir().join(format!("{}.part", info.upload_id));
+        tokio::fs::write(&part, content).await?;
+        tokio::fs::rename(&part, &meta_path).await?;
         Ok(())
     }
 }
@@ -540,11 +563,9 @@ impl ChunkedUpload for FilesystemStorage {
             });
         }
 
-        // Append data to file
         let data_path = self.upload_data_path(upload_id);
         let mut file = tokio::fs::OpenOptions::new()
             .write(true)
-            .append(true)
             .open(&data_path)
             .await
             .map_err(|e| {
@@ -555,8 +576,22 @@ impl ChunkedUpload for FilesystemStorage {
                 }
             })?;
 
+        // The server can have stopped between writing data and noting that it
+        // is there, so the end of the file says nothing
+        let length = file.metadata().await?.len();
+        if length < offset {
+            info.current_offset = length;
+            self.save_upload_info(&info).await?;
+            return Err(StorageError::OffsetMismatch {
+                expected: length,
+                actual: offset,
+            });
+        }
+        file.set_len(offset).await?;
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
         file.write_all(&data).await?;
         file.flush().await?;
+        file.sync_data().await?;
 
         // Update offset
         info.current_offset += data.len() as u64;
@@ -589,8 +624,14 @@ impl ChunkedUpload for FilesystemStorage {
             tokio::fs::create_dir_all(parent).await?;
         }
 
-        // Move the file
-        tokio::fs::rename(&data_path, &final_path).await?;
+        // Without its data, this was done before the server stopped
+        let is_moved = !tokio::fs::try_exists(&data_path).await?
+            && tokio::fs::metadata(&final_path)
+                .await
+                .is_ok_and(|file| file.len() == info.total_size);
+        if !is_moved {
+            tokio::fs::rename(&data_path, &final_path).await?;
+        }
 
         // Remove metadata file
         let meta_path = self.upload_meta_path(upload_id);

@@ -158,7 +158,23 @@ impl Gallery {
         if let Err(error) = FolderFile::parse(&content).and_then(|file| file.config()) {
             return Err(GalleryError::BrokenFolderFile { path, error });
         }
-        Ok(self.source_storage.write(&path, content.into()).await?)
+        let storage = &self.source_storage;
+        if storage.storage_type() != "filesystem" {
+            return Ok(storage.write(&path, content.into()).await?);
+        }
+        // Never there in part, because it says who may see the folder
+        let part = super::rename::in_folder(
+            folder,
+            &format!(
+                "{}{}",
+                tenrankai_storage::STAGING_PREFIX,
+                uuid::Uuid::new_v4()
+            ),
+        );
+        storage.write(&part, content.into()).await?;
+        let result = storage.copy(&part, &path).await;
+        storage.delete(&part).await?;
+        Ok(result?)
     }
 
     /// Read folder metadata directly from storage (bypasses cache)

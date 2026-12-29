@@ -3,6 +3,7 @@
 
 use super::{
     Gallery, GalleryError,
+    file_jobs::{FileDelete, FileGroup, FileJob, Outcome},
     grouping::canonical_metadata_path,
     path_utils::{SidecarPaths, replace_extension},
 };
@@ -222,7 +223,7 @@ impl Gallery {
 
     /// Keep all of these images, and don't show them as duplicates again.
     pub(crate) async fn keep_all_duplicates(&self, paths: Vec<String>) -> Result<(), ChoiceError> {
-        let _one_at_a_time = self.duplicates_lock.lock().await;
+        let _turn = self.change_files().await?;
         if paths.len() < 2 {
             return Err(refused("Name the images of a group"));
         }
@@ -237,7 +238,7 @@ impl Gallery {
     }
 
     /// Keep what was decided about images that have new names now. The caller
-    /// holds `duplicates_lock`.
+    /// holds [`Self::change_files`].
     pub(super) async fn rename_in_kept(
         &self,
         renamed: &[(String, String)],
@@ -312,7 +313,7 @@ impl Gallery {
         username: &str,
     ) -> Result<(), ChoiceError> {
         // Two requests at once could each delete what the other one keeps
-        let _one_at_a_time = self.duplicates_lock.lock().await;
+        let turn = self.change_files().await?;
         if delete.is_empty() || delete.contains(keep) {
             return Err(refused("Name one image to keep and the others to delete"));
         }
@@ -337,30 +338,51 @@ impl Gallery {
             self.move_details(keep, delete, username).await?;
         }
 
-        let mut result = Ok(());
-        let mut folders = HashSet::new();
+        let mut groups = Vec::new();
         for path in delete {
-            if let Err(e) = self.source_storage.delete(path).await {
-                result = Err(ChoiceError::Failed(format!("Failed to delete {path}: {e}")));
-                break;
-            }
-            info!(
-                "Deleted {} from gallery {}, a copy of {}",
-                path, self.config.name, keep
-            );
-            self.delete_sidecars(path).await;
-            self.remove_image_cache(path).await;
-            folders.insert(path.rsplit_once('/').map_or("", |(folder, _)| folder));
+            let metadata = (self.source_storage.metadata(path).await)
+                .map_err(|e| ChoiceError::Failed(format!("Failed to delete {path}: {e}")))?;
+            groups.push(FileGroup {
+                name: path.clone(),
+                deletes: vec![FileDelete {
+                    path: path.clone(),
+                    size: metadata.size,
+                }],
+                gone: vec![path.clone()],
+                delete_sidecars: vec![path.clone()],
+                ..Default::default()
+            });
         }
-
+        let job = FileJob {
+            title: format!("Deleting {} copies of {keep}", groups.len()),
+            groups,
+            previews: delete
+                .iter()
+                .map(|path| path.rsplit_once('/').map_or("", |(folder, _)| folder))
+                .map(str::to_string)
+                .collect(),
+            ..Default::default()
+        };
+        let outcomes = self.run_file_job(&turn, &job).await?;
         if let Err(e) = self.refresh_single_image_metadata(keep).await {
             warn!("Failed to read {} again: {}", keep, e);
         }
-        if !folders.is_empty() {
-            self.refresh_folder_cache().await?;
-            for folder in folders {
-                self.remove_folder_preview(folder).await;
-            }
+        let mut result = Ok(());
+        for (path, outcome) in delete.iter().zip(outcomes) {
+            let reason = match outcome {
+                Outcome::Done => {
+                    info!(
+                        "Deleted {} from gallery {}, a copy of {}",
+                        path, self.config.name, keep
+                    );
+                    continue;
+                }
+                Outcome::NotDeleted(_) => "the storage refused it".to_string(),
+                Outcome::Failed(e) => e,
+            };
+            result = Err(ChoiceError::Failed(format!(
+                "Failed to delete {path}: {reason}"
+            )));
         }
         result
     }
@@ -431,7 +453,7 @@ impl Gallery {
 
     /// Delete the sidecars of a deleted image, but not those that it shares
     /// with an image of the same name and another extension.
-    async fn delete_sidecars(&self, path: &str) {
+    pub(super) async fn delete_sidecars(&self, path: &str) {
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let sidecars = SidecarPaths::for_image(path);
         let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();

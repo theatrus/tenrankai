@@ -242,6 +242,58 @@ pub async fn create_upload(
     Ok((StatusCode::CREATED, response_headers).into_response())
 }
 
+/// Put a file in its place when all of it is there
+async fn finish_upload(
+    app_state: &crate::AppState,
+    gallery_name: &str,
+    gallery: &crate::gallery::SharedGallery,
+    chunked_storage: &crate::storage::DynChunkedStorage,
+    info: &crate::storage::UploadInfo,
+) -> Result<(), UploadError> {
+    chunked_storage.complete_upload(&info.upload_id).await?;
+
+    info!(
+        gallery = %gallery_name,
+        path = %info.path,
+        "Upload complete"
+    );
+
+    // The file may replace one of the same name, or one deleted earlier
+    gallery.remove_image_cache(&info.path).await;
+
+    // Refresh metadata synchronously so the image appears immediately on page refresh
+    if let Err(e) = gallery.refresh_single_image_metadata(&info.path).await {
+        warn!(path = %info.path, error = %e, "Failed to refresh metadata for uploaded image");
+    }
+
+    // Refresh folder cache so the image appears in directory listings
+    let folder_path = std::path::Path::new(&info.path)
+        .parent()
+        .and_then(|p| p.to_str())
+        .unwrap_or("");
+    if let Err(e) = gallery.refresh_single_folder_cache(folder_path).await {
+        warn!(path = %folder_path, error = %e, "Failed to refresh folder cache after upload");
+    }
+    gallery.remove_folder_preview(folder_path).await;
+
+    // Queue cache generation in background (thumbnails, etc.)
+    if let Some(queue) = app_state.cache_queue() {
+        let site_name = app_state.site.name.clone();
+        let request =
+            CacheGenerationRequest::new(&site_name, gallery_name, &info.path).with_priority(8);
+        if let Err(e) = queue.submit(request).await {
+            warn!(
+                site = %site_name,
+                gallery = %gallery_name,
+                path = %info.path,
+                error = %e,
+                "Failed to queue cache generation"
+            );
+        }
+    }
+    Ok(())
+}
+
 pub async fn head_upload(
     ResolvedState(app_state): ResolvedState,
     OptionalAuth(auth): OptionalAuth,
@@ -270,6 +322,12 @@ pub async fn head_upload(
     let username = auth.as_ref().map(|a| a.username.as_str());
     let permissions = resolve_permissions(&app_state, &gallery_name, folder_path, username).await?;
     check_manage_images_permission(auth.as_ref(), &permissions)?;
+
+    // The server can have stopped after the last part. The browser has nothing
+    // more to send, so this is the last that is heard of it.
+    if info.current_offset >= info.total_size {
+        finish_upload(&app_state, &gallery_name, gallery, &chunked_storage, &info).await?;
+    }
 
     let mut response_headers = tus_headers();
     response_headers.insert(
@@ -362,50 +420,8 @@ pub async fn patch_upload(
         .await?;
 
     let info = chunked_storage.get_upload_info(&upload_id).await?;
-    let is_complete = new_offset >= info.total_size;
-
-    if is_complete {
-        chunked_storage.complete_upload(&upload_id).await?;
-
-        info!(
-            gallery = %gallery_name,
-            path = %info.path,
-            "Upload complete"
-        );
-
-        // The file may replace one of the same name, or one deleted earlier
-        gallery.remove_image_cache(&info.path).await;
-
-        // Refresh metadata synchronously so the image appears immediately on page refresh
-        if let Err(e) = gallery.refresh_single_image_metadata(&info.path).await {
-            warn!(path = %info.path, error = %e, "Failed to refresh metadata for uploaded image");
-        }
-
-        // Refresh folder cache so the image appears in directory listings
-        let folder_path = std::path::Path::new(&info.path)
-            .parent()
-            .and_then(|p| p.to_str())
-            .unwrap_or("");
-        if let Err(e) = gallery.refresh_single_folder_cache(folder_path).await {
-            warn!(path = %folder_path, error = %e, "Failed to refresh folder cache after upload");
-        }
-        gallery.remove_folder_preview(folder_path).await;
-
-        // Queue cache generation in background (thumbnails, etc.)
-        if let Some(queue) = app_state.cache_queue() {
-            let site_name = app_state.site.name.clone();
-            let request =
-                CacheGenerationRequest::new(&site_name, &gallery_name, &info.path).with_priority(8);
-            if let Err(e) = queue.submit(request).await {
-                warn!(
-                    site = %site_name,
-                    gallery = %gallery_name,
-                    path = %info.path,
-                    error = %e,
-                    "Failed to queue cache generation"
-                );
-            }
-        }
+    if new_offset >= info.total_size {
+        finish_upload(&app_state, &gallery_name, gallery, &chunked_storage, &info).await?;
     }
 
     let mut response_headers = tus_headers();
