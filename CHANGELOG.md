@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show the edges of an image in the zoom circle too. The circle was cut off at the edge of the image, and a strip along each side never came into view.
 - Keep the text of the "Download" button on an image page, and of a selected filter, readable under the mouse. The "Download" button's text got the color of the button itself.
 - Play animated GIF and WebP images on their own page. Album pages keep showing their first frame, now with how long the animation takes. They stay still where faces are hidden, because only the first frame is checked for faces.
+- Let only the browser, not a proxy or CDN, cache what a signed-in person gets.
 
 ## [0.2.1] - 2026-12-08
 

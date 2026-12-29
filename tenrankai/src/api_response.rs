@@ -2,7 +2,7 @@ use axum::{
     body::Body,
     http::{
         HeaderMap, StatusCode,
-        header::{CACHE_CONTROL, EXPIRES, PRAGMA},
+        header::{CACHE_CONTROL, EXPIRES, PRAGMA, VARY},
     },
     response::{Html, IntoResponse, Response},
 };
@@ -283,13 +283,15 @@ pub fn no_cache_headers() -> HeaderMap {
 }
 
 /// Create headers for short-term caching
-/// Used for content that changes occasionally but can be cached briefly
+/// Used for content that changes occasionally but can be cached briefly.
+/// Only in the browser: people see different things in the same folder.
 pub fn short_cache_headers(seconds: u32) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(
         CACHE_CONTROL,
-        format!("public, max-age={}", seconds).parse().unwrap(),
+        format!("private, max-age={}", seconds).parse().unwrap(),
     );
+    headers.insert(VARY, "Cookie".parse().unwrap());
     headers
 }
 

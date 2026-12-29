@@ -1866,7 +1866,7 @@ async fn test_new_image_title_is_not_hidden_by_the_browser_cache() {
     assert_eq!(after["image"]["title"], "New title");
 
     let visitor = server.get(url).await;
-    assert_eq!(visitor.header(header::CACHE_CONTROL), "public, max-age=60");
+    assert_eq!(visitor.header(header::CACHE_CONTROL), "private, max-age=60");
 }
 
 #[tokio::test]
@@ -2663,4 +2663,67 @@ async fn test_a_copy_that_is_not_complete_cannot_be_seen() {
             "{before}"
         );
     }
+}
+
+#[tokio::test]
+async fn shared_caches_keep_nothing_that_a_signed_in_person_gets() {
+    let temp_dir = TempDir::new().unwrap();
+    let config = create_admin_config_with_users(&temp_dir);
+    let photos = temp_dir.path().join("photos");
+    create_test_images(&photos, 1);
+    let private = photos.join("private");
+    std::fs::create_dir_all(&private).unwrap();
+    create_test_images(&private, 1);
+    std::fs::write(
+        private.join("_folder.md"),
+        "+++\n[permissions]\npublic_role = \"none\"\n+++\n",
+    )
+    .unwrap();
+    let server = TestServer::new(create_app(config, None).await);
+    let cookie =
+        HeaderValue::from_str(&create_auth_cookie("testadmin", TEST_COOKIE_SECRET)).unwrap();
+    let picture = "/gallery/_image/private/test_000.jpg/thumbnail";
+
+    for path in [
+        picture,
+        "/gallery/_image/test_000.jpg/thumbnail",
+        "/api/gallery/main/data/private",
+        "/api/gallery/main/data",
+        "/api/gallery/main/composite/private",
+        "/gallery/private",
+        "/gallery",
+    ] {
+        let response = server
+            .get(path)
+            .add_header(header::COOKIE, cookie.clone())
+            .await;
+        assert_eq!(response.status_code(), StatusCode::OK, "{path}");
+        let caching = response.header(header::CACHE_CONTROL);
+        let caching = caching.to_str().unwrap();
+        assert!(
+            !caching.contains("public")
+                && (caching.contains("private") || caching.contains("no-store")),
+            "{path}: {caching}"
+        );
+    }
+
+    let response = server
+        .get(picture)
+        .add_header(header::COOKIE, cookie.clone())
+        .await;
+    let etag = response.header(header::ETAG);
+    let response = server
+        .get(picture)
+        .add_header(header::COOKIE, cookie)
+        .add_header(header::IF_NONE_MATCH, etag)
+        .await;
+    assert_eq!(response.status_code(), StatusCode::NOT_MODIFIED);
+    let caching = response.header(header::CACHE_CONTROL);
+    assert!(caching.to_str().unwrap().starts_with("private"));
+
+    let response = server.get("/gallery/_image/test_000.jpg/thumbnail").await;
+    let caching = response.header(header::CACHE_CONTROL);
+    assert!(caching.to_str().unwrap().starts_with("public"));
+    let response = server.get(picture).await;
+    assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
 }

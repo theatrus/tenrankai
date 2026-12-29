@@ -3039,7 +3039,7 @@ roles = ["viewer"]
 
         assert_eq!(
             headers.get("cache-control").map(|v| v.to_str().unwrap()),
-            Some("public, max-age=60")
+            Some("private, max-age=60")
         );
     }
 
@@ -3064,7 +3064,7 @@ roles = ["viewer"]
         let headers = response.headers();
         assert_eq!(
             headers.get("cache-control").map(|v| v.to_str().unwrap()),
-            Some("public, max-age=60")
+            Some("private, max-age=60")
         );
     }
 
@@ -3088,7 +3088,7 @@ roles = ["viewer"]
         let headers = response.headers();
         assert_eq!(
             headers.get("cache-control").map(|v| v.to_str().unwrap()),
-            Some("public, max-age=60")
+            Some("private, max-age=60")
         );
     }
 
