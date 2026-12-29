@@ -637,6 +637,8 @@ inspection, not public serving.
 
 With `search = true` in a gallery's configuration, its pages have a search box. A search like `/gallery/_search?q=red+boat` shows all images that have every one of these words in a tag, an AI keyword, the caption, the title of a folder they are in, or the file name. A word also finds longer words that start with it, so "boat" finds "boats".
 
+`type:` leaves out everything of another type, alone or beside other words: `type:gif boat`. It takes `image`, `video`, `raw`, `animated` (GIF and WebP images that move), or a file extension such as `jpg` or `dng`. With several types, an image must have all of them, so `type:gif type:animated` leaves out GIFs that don't move. The type comes from the file extension, except for `animated`, which comes from the image itself. `raw` also finds images that have a RAW file, for those who may download it.
+
 People only find what they may see: tags count for those who may see tags, AI keywords for those with `can_see_ai_analysis`, and hidden images for those with `can_see_hidden`. File names only count with `image_indexing = "filename"`. A search shows at most 500 images, and says so when there are more.
 
 The box in a folder searches that folder and the ones below it (`&in=2024/iceland`). The results say how many matches there are, with links to the folders that have them and to the whole gallery.
