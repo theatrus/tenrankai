@@ -6,7 +6,7 @@
 //! never the original.
 
 use super::core::parent_folder;
-use super::{CachedFolderMetadata, Gallery, GalleryError, grouping};
+use super::{Gallery, GalleryError, grouping};
 use crate::gallery::image_processing::{LoadedImage, OutputFormat};
 use crate::metadata_storage::{FaceBox, FaceCheck, MetadataStorage};
 use crate::storage::{DynStorage, StorageError, storage_read_sync, storage_write_sync};
@@ -15,7 +15,6 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tenrankai_faces::{DETECTOR_VERSION, FaceDetector, HideFaces, Region};
@@ -25,9 +24,6 @@ use tracing::{debug, warn};
 /// How often to look for face checks that another server, or a person with an
 /// editor, wrote to a sidecar.
 const CHECKS_REFRESH: Duration = Duration::from_secs(60);
-
-/// For each folder that has a setting: how to hide faces, or None to show them.
-pub(crate) type FolderSettings = HashMap<String, Option<HideFaces>>;
 
 fn detector() -> Result<&'static FaceDetector, GalleryError> {
     static DETECTOR: OnceLock<Result<FaceDetector, String>> = OnceLock::new();
@@ -241,46 +237,6 @@ fn region(face: &FaceBox) -> Region {
 }
 
 impl Gallery {
-    /// Call this whenever the settings of folders may have changed, before
-    /// images are served with them.
-    pub(crate) fn set_folder_hide_faces<'a>(
-        &self,
-        folders: impl Iterator<Item = (&'a String, &'a CachedFolderMetadata)>,
-    ) {
-        let settings = folders
-            .filter_map(|(folder, cached)| {
-                let setting = cached.metadata.as_ref()?.config.hide_faces.as_ref()?;
-                Some((folder.clone(), setting.settings()))
-            })
-            .collect();
-        *self
-            .folder_hide_faces
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = settings;
-    }
-
-    /// How to hide the faces of images in a folder: as the folder says, or the
-    /// nearest one above it that says something, or else the gallery.
-    pub(crate) fn hide_faces_in(&self, folder: &str) -> Option<HideFaces> {
-        let settings = self
-            .folder_hide_faces
-            .read()
-            .unwrap_or_else(|e| e.into_inner());
-        if !settings.is_empty() {
-            let mut folder = folder.trim_matches('/');
-            loop {
-                if let Some(setting) = settings.get(folder) {
-                    return setting.clone();
-                }
-                if folder.is_empty() {
-                    break;
-                }
-                folder = parent_folder(folder);
-            }
-        }
-        self.config.hide_faces.clone()
-    }
-
     pub(crate) fn hide_faces_of(&self, path: &str) -> Option<HideFaces> {
         self.hide_faces_in(parent_folder(path))
     }

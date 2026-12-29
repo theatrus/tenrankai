@@ -89,6 +89,7 @@ rgb.workspace = true
 
 # EXIF and metadata
 rexif.workspace = true
+memchr.workspace = true
 quick-xml.workspace = true
 
 # Markdown

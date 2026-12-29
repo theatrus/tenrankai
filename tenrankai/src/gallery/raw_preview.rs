@@ -1,5 +1,6 @@
 //! Shows RAW files with the JPEG that the camera put inside them.
 
+use super::core::parent_folder;
 use super::image_processing::LoadedImage;
 use super::{CameraInfo, Gallery, GalleryError, grouping};
 use crate::storage::{DynStorage, storage_read_range_sync};
@@ -153,17 +154,18 @@ impl Gallery {
 
     /// The RAW files among these that the gallery shows as images
     pub fn shown_raws<'a>(&self, paths: impl Iterator<Item = &'a str>) -> HashSet<String> {
-        if self.config.show_raw {
-            grouping::raws_without_image(paths)
-        } else {
-            HashSet::new()
+        if !self.shows_raw_anywhere() {
+            return HashSet::new();
         }
+        let mut raws = grouping::raws_without_image(paths);
+        raws.retain(|path| self.show_raw_in(parent_folder(path)));
+        raws
     }
 
     /// Whether this is a RAW file that the gallery shows as an image
     pub(crate) async fn shows_raw(&self, path: &str) -> bool {
-        self.config.show_raw
-            && is_raw(path)
+        is_raw(path)
+            && self.show_raw_in(parent_folder(path))
             && self.image_indexer.read().await.get_index(path).is_some()
     }
 }

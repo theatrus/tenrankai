@@ -53,12 +53,47 @@
 
 #gallery-filter-mount {
     flex-shrink: 0;
+    max-width: 100%;
 }
 
 .gallery-filter-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-md);
+}
+
+.view-switch {
+    display: inline-flex;
+    flex-shrink: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    overflow: hidden;
+}
+
+.view-switch button {
+    padding: 4px 12px;
+    background: var(--bg-card);
+    border: 0;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.view-switch button:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.view-switch button.active {
+    background: var(--link-color);
+    color: var(--bg-primary);
+}
+
+.no-edited-images {
+    color: var(--text-secondary);
 }
 
 .filter-buttons {

@@ -34,7 +34,7 @@ pub struct XmpMetadata {
     pub longitude: Option<f64>,
 }
 
-fn parse_xmp_content(content: &str) -> Option<XmpMetadata> {
+pub(super) fn parse_xmp_content(content: &str) -> Option<XmpMetadata> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(true);
     let mut metadata = XmpMetadata::default();

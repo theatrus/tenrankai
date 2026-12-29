@@ -247,12 +247,9 @@ pub async fn invalidate_folder(
 
     // List all files recursively in the source folder (paths are relative to the folder)
     let entries = gallery.source_storage().list_recursive(folder_path).await?;
-    let shown_raws = gallery.shown_raws(entries.iter().map(|entry| entry.path.as_str()));
-    let image_paths: Vec<String> = entries
+    let files: Vec<String> = entries
         .into_iter()
-        .filter(|entry| {
-            !entry.is_dir && (gallery.is_media(&entry.path) || shown_raws.contains(&entry.path))
-        })
+        .filter(|entry| !entry.is_dir)
         .map(|entry| {
             if folder_path.is_empty() {
                 entry.path
@@ -260,6 +257,11 @@ pub async fn invalidate_folder(
                 format!("{}/{}", folder_path, entry.path)
             }
         })
+        .collect();
+    let raws = crate::gallery::grouping::raws_without_image(files.iter().map(String::as_str));
+    let image_paths: Vec<String> = files
+        .into_iter()
+        .filter(|path| gallery.is_media(path) || raws.contains(path))
         .collect();
 
     if image_paths.is_empty() {

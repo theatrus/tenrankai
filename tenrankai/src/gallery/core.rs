@@ -246,6 +246,7 @@ impl Gallery {
                 capture_date: None,
                 is_new: false,
                 animation_seconds: None,
+                edited: None,
                 user_metadata: None,
             });
         }
@@ -359,16 +360,17 @@ impl Gallery {
         let thumbnail_url = self.build_thumbnail_url(&url_identifier);
         let gallery_url = self.build_gallery_url(&url_identifier);
 
-        let (dimensions, capture_date, modification_date) = {
+        let (dimensions, capture_date, modification_date, edited) = {
             let cache = self.image_cache.read_all().await;
             if let Some(metadata) = cache.get(image_path) {
                 (
                     Some(metadata.dimensions),
                     metadata.capture_date,
                     metadata.modification_date,
+                    metadata.edited,
                 )
             } else {
-                (None, None, None)
+                (None, None, None, None)
             }
         };
 
@@ -399,6 +401,7 @@ impl Gallery {
             capture_date,
             is_new: self.is_new(modification_date),
             animation_seconds: self.animation_seconds(image_path).await,
+            edited: edited.filter(|_| self.edited_view_in(folder_path)),
             user_metadata,
         }
     }
@@ -1563,9 +1566,10 @@ impl Gallery {
                     preview_images: None,
                     item_count: None,
                     dimensions: p.dimensions,
-                    capture_date: None,      // Not needed for preview
-                    is_new: false,           // Not needed for preview
-                    animation_seconds: None, // Not needed for preview
+                    capture_date: None, // Not needed for preview
+                    is_new: false,      // Not needed for preview
+                    animation_seconds: None,
+                    edited: None, // Not needed for preview
                     user_metadata: None,
                 })
                 .collect();

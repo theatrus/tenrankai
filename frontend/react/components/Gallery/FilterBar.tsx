@@ -15,9 +15,16 @@ interface FilterBarProps {
     highlighted: number;
     commented: number;
   };
+  /** The switch between all images and the edited ones, where the folder has it */
+  editedView?: {
+    editedOnly: boolean;
+    all: number;
+    edited: number;
+    onChange: (editedOnly: boolean) => void;
+  };
 }
 
-export const FilterBar: React.FC<FilterBarProps> = ({ activeFilter, onFilterChange, counts, canReadMetadata = true }) => {
+export const FilterBar: React.FC<FilterBarProps> = ({ activeFilter, onFilterChange, counts, canReadMetadata = true, editedView }) => {
   const filters: { type: FilterType; label: string; icon?: string }[] = [
     { type: 'all', label: 'All' },
     ...((counts.videos || 0) > 0 ? [{ type: 'photos' as const, label: 'Photos' }, { type: 'videos' as const, label: 'Videos', icon: '▶' }] : []),
@@ -27,9 +34,29 @@ export const FilterBar: React.FC<FilterBarProps> = ({ activeFilter, onFilterChan
     { type: 'commented', label: 'Comments', icon: '💬' },
   ];
 
+  const showFilters = canReadMetadata || (counts.videos || 0) > 0;
+
   return (
     <div className="gallery-filter-bar">
-      <div className="filter-buttons">
+      {editedView && (
+        <div className="view-switch" role="group" aria-label="Photos to show">
+          {[
+            { edited: false, label: 'All photos', count: editedView.all },
+            { edited: true, label: 'Edited', count: editedView.edited },
+          ].map(({ edited, label, count }) => (
+            <button
+              key={label}
+              type="button"
+              className={editedView.editedOnly === edited ? 'active' : ''}
+              aria-pressed={editedView.editedOnly === edited}
+              onClick={() => editedView.onChange(edited)}
+            >
+              {label} <span className="filter-count">{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {showFilters && <div className="filter-buttons">
         {filters.map((filter) => {
           const count = counts[filter.type] || 0;
           if (!['all', 'photos', 'videos'].includes(filter.type) && !canReadMetadata) return null;
@@ -50,7 +77,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({ activeFilter, onFilterChan
             </button>
           );
         })}
-      </div>
+      </div>}
     </div>
   );
 };

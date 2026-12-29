@@ -250,6 +250,9 @@ pub struct GallerySystemConfig {
     /// (default: false)
     #[serde(default)]
     pub show_raw: bool,
+    /// Lets people see only the images that someone edited
+    #[serde(default)]
+    pub edited_view: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

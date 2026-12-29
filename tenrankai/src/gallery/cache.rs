@@ -176,7 +176,7 @@ impl Gallery {
         if let Err(e) = self.folder_cache.load(&self.cache_storage).await {
             warn!("Failed to load folder metadata cache: {}", e);
         }
-        self.set_folder_hide_faces(self.folder_cache.read_all().await.iter());
+        self.set_folder_settings_from(self.folder_cache.read_all().await.iter());
 
         if self.config.find_duplicates
             && let Err(e) = self.fingerprints.load(&self.cache_storage).await
@@ -313,10 +313,16 @@ impl Gallery {
                     let gallery = gallery.clone();
                     tokio::spawn(async move { gallery.look_for_duplicates().await });
                 }
-                let Some(period) = period else { break };
+                let next = async {
+                    match period {
+                        Some(period) => tokio::time::sleep(period).await,
+                        None => std::future::pending().await,
+                    }
+                };
                 tokio::select! {
                     _ = shutdown_token.cancelled() => break,
-                    _ = tokio::time::sleep(period) => {}
+                    _ = gallery.rescan.notified() => {}
+                    _ = next => {}
                 }
             }
         });
@@ -1669,6 +1675,7 @@ mod tests {
                     transformed: false,
                     jpeg_gain_map: None,
                     animation_ms: None,
+                    edited: None,
                     source_times: None,
                 },
             )
@@ -1936,6 +1943,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            edited: None,
             source_times: None,
         };
 
@@ -2000,6 +2008,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            edited: None,
             source_times: None,
         };
 
@@ -2182,6 +2191,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            edited: None,
             source_times: None,
         };
 
@@ -2285,6 +2295,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            edited: None,
             source_times: None,
         };
         gallery
@@ -2385,6 +2396,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            edited: None,
             source_times: None,
         };
         gallery
@@ -2543,6 +2555,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            edited: None,
             source_times: None,
         };
         gallery

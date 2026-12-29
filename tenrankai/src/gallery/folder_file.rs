@@ -65,6 +65,15 @@ impl FolderFile {
         }
     }
 
+    pub(crate) fn set_switch(&mut self, key: &str, on: Option<bool>) {
+        match on {
+            Some(on) => self.settings[key] = toml_edit::value(on),
+            None => {
+                self.settings.remove(key);
+            }
+        }
+    }
+
     pub(crate) fn set_hide_faces(&mut self, setting: Option<&FolderHideFaces>) {
         // It can be a value or a table, and a table must come after the values
         self.settings.remove("hide_faces");

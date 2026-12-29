@@ -322,6 +322,7 @@ impl ConfigStorageLoader {
             hide_faces: stored.hide_faces,
             search: stored.search,
             show_raw: stored.show_raw,
+            edited_view: stored.edited_view,
         })
     }
 

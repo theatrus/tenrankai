@@ -186,6 +186,7 @@ const GalleryPage: React.FC<GalleryPageProps> = ({
       maxColumns={galleryData.max_columns}
       sortOrder={sortOrder}
       sortDirection={sortDirection}
+      editedView={galleryData.edited_view}
       onSortChanged={handleSortChanged}
     />
   );

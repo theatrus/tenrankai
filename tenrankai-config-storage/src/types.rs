@@ -441,6 +441,9 @@ pub struct StoredGalleryConfig {
     /// Show RAW files that have no other image, with the preview inside them
     #[serde(default)]
     pub show_raw: bool,
+    /// Lets people see only the images that someone edited
+    #[serde(default)]
+    pub edited_view: bool,
 }
 
 /// Image size configuration

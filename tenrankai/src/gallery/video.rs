@@ -230,6 +230,7 @@ impl Gallery {
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            edited: None,
             source_times: None,
         }
     }

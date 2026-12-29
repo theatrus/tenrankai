@@ -200,6 +200,9 @@ pub struct GalleryItem {
     /// How long an image that moves on its own page takes
     #[serde(skip_serializing_if = "Option::is_none")]
     pub animation_seconds: Option<f64>,
+    /// Only in folders with the "Edited" view
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edited: Option<bool>,
     /// User-editable metadata (comments, pick status, etc.)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_metadata: Option<crate::metadata_storage::ImageUserMetadata>,
@@ -347,6 +350,10 @@ pub(crate) struct ImageMetadata {
     /// that can't be animated, or from before the field existed.
     #[serde(default)]
     pub animation_ms: Option<u64>,
+    /// Whether someone changed the image after the camera made it. None for a
+    /// video, or from before the field existed.
+    #[serde(default)]
+    pub edited: Option<bool>,
     /// The modification times of the image and its sidecars, as the rescan
     /// that read them saw them. None until a rescan has read the image.
     #[serde(default)]
@@ -422,6 +429,13 @@ pub(crate) struct FolderConfig {
     /// Takes the place of the gallery's setting, here and in folders below
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_faces: Option<FolderHideFaces>,
+
+    /// These two also take the place of the gallery's, here and below
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_raw: Option<bool>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_view: Option<bool>,
 
     #[serde(default)]
     pub permissions: crate::permissions::types::PermissionConfig,

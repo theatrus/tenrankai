@@ -485,6 +485,7 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
       allow_video_embedding: gallerySettings.allow_video_embedding ?? true,
       find_duplicates: gallerySettings.find_duplicates ?? false,
       show_raw: gallerySettings.show_raw ?? false,
+      edited_view: gallerySettings.edited_view ?? false,
       hide_faces: gallerySettings.hide_faces ?? null,
       search: gallerySettings.search ?? false,
       enable_video: !!gallerySettings.video,
@@ -790,6 +791,20 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
             </label>
             <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
               Shows ARW, CR2, CRW and DNG files with the preview inside them, to everyone who may view the folder.
+            </small>
+          </div>
+
+          <div className="form-group" style={{ marginTop: '1rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={gallerySettings.edited_view ?? false}
+                onChange={(e) => updateGallerySettings({ edited_view: e.target.checked })}
+              />
+              <strong>Offer a view of only the edited photos</strong>
+            </label>
+            <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
+              Edited photos have Lightroom or Camera Raw changes, or were saved by a photo editor. A folder can have its own setting.
             </small>
           </div>
 
@@ -1455,6 +1470,8 @@ function FolderPermissionsModal({
   const [gridMode, setGridMode] = useState<string | undefined>(undefined);
   const [maxColumns, setMaxColumns] = useState<number | undefined>(undefined);
   const [hideFaces, setHideFaces] = useState<HideFaces | boolean | null>(null);
+  const [showRaw, setShowRaw] = useState<boolean | null>(null);
+  const [editedView, setEditedView] = useState<boolean | null>(null);
   const [sortOrder, setSortOrder] = useState<string | undefined>(undefined);
   const [sortDirection, setSortDirection] = useState<string | undefined>(undefined);
   const [customOrder, setCustomOrder] = useState<string[]>([]);
@@ -1496,6 +1513,8 @@ function FolderPermissionsModal({
         setGridMode(data.grid_mode);
         setMaxColumns(data.max_columns);
         setHideFaces(data.hide_faces ?? null);
+        setShowRaw(data.show_raw ?? null);
+        setEditedView(data.edited_view ?? null);
         setSortOrder(data.sort_order);
         setSortDirection(data.sort_direction);
         setCustomOrder(data.custom_order || []);
@@ -1518,6 +1537,8 @@ function FolderPermissionsModal({
         grid_mode: gridMode,
         max_columns: maxColumns,
         hide_faces: hideFaces,
+        show_raw: showRaw,
+        edited_view: editedView,
         sort_order: sortOrder,
         sort_direction: sortDirection,
         custom_order: sortOrder === 'custom' ? customOrder : undefined,
@@ -1722,6 +1743,40 @@ function FolderPermissionsModal({
               {hideFaces && (
                 <HideFacesOptions settings={hideFaces === true ? {} : hideFaces} onChange={setHideFaces} />
               )}
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="folder-show-raw">RAW files without an image</label>
+              <select
+                id="folder-show-raw"
+                className="form-input"
+                value={showRaw === null ? '' : String(showRaw)}
+                onChange={(e) => setShowRaw(e.target.value === '' ? null : e.target.value === 'true')}
+              >
+                <option value="">Inherit from the folder above or the gallery</option>
+                <option value="true">Show</option>
+                <option value="false">Leave out</option>
+              </select>
+              <small style={{ color: 'var(--color-text-muted)' }}>
+                This goes for the folders below it too.
+              </small>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="folder-edited-view">"All photos / Edited" switch</label>
+              <select
+                id="folder-edited-view"
+                className="form-input"
+                value={editedView === null ? '' : String(editedView)}
+                onChange={(e) => setEditedView(e.target.value === '' ? null : e.target.value === 'true')}
+              >
+                <option value="">Inherit from the folder above or the gallery</option>
+                <option value="true">Offer</option>
+                <option value="false">Leave out</option>
+              </select>
+              <small style={{ color: 'var(--color-text-muted)' }}>
+                This goes for the folders below it too.
+              </small>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>

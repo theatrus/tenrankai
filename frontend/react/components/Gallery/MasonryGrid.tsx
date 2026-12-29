@@ -14,6 +14,7 @@ export interface GalleryImage {
   dimensions?: [number, number];
   is_new?: boolean;
   animation_seconds?: number;
+  edited?: boolean;
   is_directory?: boolean;
   folder_item_count?: number;
   capture_date?: string;
