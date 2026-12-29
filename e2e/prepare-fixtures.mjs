@@ -162,6 +162,13 @@ function prepareFixtures() {
     writeFileSync(join(PHOTOS, folder, '01-alpha.toml'), `tags = ["${tags}"]\n`);
   }
 
+  const large = join(PHOTOS, 'large');
+  rmSync(large, { recursive: true, force: true });
+  mkdirSync(large, { recursive: true });
+  for (let i = 100; i < 300; i++) {
+    writeFileSync(join(large, `${i}.png`), solidPng(400, 300, [i % 256, 120, 90]));
+  }
+
   // Isolated mixed-media gallery: actual originals exercise automatic video
   // preparation and browser playback through the same server as photo tests.
   const videoRoot = join(HERE, 'fixtures', 'video-photos');

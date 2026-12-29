@@ -32,6 +32,13 @@ pub fn is_image_extension(ext: &str) -> bool {
     IMAGE_EXTENSIONS.contains(&ext.to_lowercase().as_str())
 }
 
+/// macOS keeps its own data on `photo.jpg` in `._photo.jpg`
+pub(crate) fn is_hidden_file(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name.starts_with('.'))
+}
+
 /// Check if a folder name should be hidden (starts with __)
 pub fn is_hidden_folder(name: &str) -> bool {
     name.starts_with("__")
