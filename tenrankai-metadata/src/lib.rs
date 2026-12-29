@@ -191,6 +191,12 @@ pub trait MetadataStorage: Send + Sync {
         Ok(found)
     }
 
+    /// Read ahead what [`Self::find_words`] and [`Self::find_tag`] need, so
+    /// that the first search doesn't have to wait for it.
+    async fn prepare_search(&self) -> Result<(), MetadataStorageError> {
+        Ok(())
+    }
+
     /// Where these images have words that start with one of `starts`, which
     /// come from [`words`]. An image has one match for each of them, in the
     /// same order. Images without any are left out.

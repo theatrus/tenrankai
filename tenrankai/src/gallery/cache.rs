@@ -268,7 +268,8 @@ impl Gallery {
     }
 
     /// Rescan the source now and then every `cache_refresh_interval_minutes`,
-    /// one rescan at a time, and save dirty caches every five minutes.
+    /// one rescan at a time, and save dirty caches every five minutes. Get
+    /// ready for searches too, where they are on.
     pub fn start_background_tasks(self: &super::SharedGallery) {
         let gallery = self.clone();
         let period = self
@@ -326,7 +327,33 @@ impl Gallery {
                 }
             }
         });
+        if self.config.search {
+            let gallery = self.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = gallery.shutdown_token.cancelled() => {}
+                    _ = gallery.prepare_search() => {}
+                }
+            });
+        }
         Self::start_periodic_cache_save(self.clone(), 5);
+    }
+
+    /// Read the tags and captions of all images. In a large gallery in S3
+    /// this takes a while, and the first search would have to wait for it.
+    async fn prepare_search(&self) {
+        let start = std::time::Instant::now();
+        match self.user_metadata_storage.prepare_search().await {
+            Ok(()) => info!(
+                "Read the tags and captions of gallery '{}' for searches in {:.1}s",
+                self.config.name,
+                start.elapsed().as_secs_f64()
+            ),
+            Err(e) => warn!(
+                "Failed to read the tags and captions of gallery '{}': {}",
+                self.config.name, e
+            ),
+        }
     }
 
     pub fn start_periodic_cache_save(gallery: super::SharedGallery, interval_minutes: u64) {

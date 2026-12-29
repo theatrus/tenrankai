@@ -754,6 +754,11 @@ impl MetadataStorage for StorageMetadataBackend {
             .collect())
     }
 
+    async fn prepare_search(&self) -> Result<(), MetadataStorageError> {
+        let mut index = self.tag_index.lock().await;
+        self.refresh_tag_index(&mut index, true).await
+    }
+
     async fn find_words(
         &self,
         starts: &[String],
@@ -1000,6 +1005,25 @@ mod tests {
                 .is_empty()
         );
         let found = backend.find_words(&crate::words("boat"), paths).await;
+        assert_eq!(found.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_prepared_search_reads_no_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = StorageMetadataBackend::new(create_test_storage(dir.path()));
+        std::fs::write(dir.path().join("a.md"), "A boat").unwrap();
+        std::fs::write(dir.path().join("b.toml"), "tags = [\"boat\"]\n").unwrap();
+        backend.prepare_search().await.unwrap();
+        std::fs::remove_file(dir.path().join("a.md")).unwrap();
+        std::fs::remove_file(dir.path().join("b.toml")).unwrap();
+
+        let paths = vec!["a.jpg".to_string(), "b.jpg".to_string()];
+        let found = backend
+            .find_words(&crate::words("boat"), paths.clone())
+            .await;
+        assert_eq!(found.unwrap().len(), 2);
+        let found = backend.find_tag("boat", paths).await;
         assert_eq!(found.unwrap().len(), 1);
     }
 
