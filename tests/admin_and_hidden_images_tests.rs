@@ -2157,15 +2157,17 @@ async fn test_search_by_type() {
 }
 
 #[tokio::test]
-async fn test_edit_button_only_where_there_are_images() {
+async fn test_edit_button_only_where_there_is_something_to_edit() {
     let temp_dir = TempDir::new().unwrap();
     let config = create_admin_config_with_users(&temp_dir);
     let photos_dir =
         std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
     create_tagged_images(&photos_dir, &[("trips/2024/beach.jpg", "")]);
+    std::fs::create_dir_all(photos_dir.join("empty")).unwrap();
+    std::fs::write(photos_dir.join("empty/_folder.md"), "").unwrap();
     let server = TestServer::new(create_app(config, None).await);
     let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
-    for (folder, shown) in [("trips", false), ("trips/2024", true)] {
+    for (folder, shown) in [("empty", false), ("trips", true), ("trips/2024", true)] {
         let html = server
             .get(&format!("/gallery/{folder}"))
             .add_header(header::COOKIE, HeaderValue::from_str(&cookie).unwrap())
@@ -2370,4 +2372,97 @@ async fn test_search_is_off_by_default() {
     assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
     let html = server.get("/gallery").await.text();
     assert!(html.contains("boat.jpg") && !html.contains("gallery-search"));
+}
+
+#[tokio::test]
+async fn test_move_a_folder_and_ask_before_more_people_can_see_it() {
+    let temp_dir = TempDir::new().unwrap();
+    let config = create_admin_config_with_users(&temp_dir);
+    let photos = temp_dir.path().join("photos");
+    let write = |file: &str, content: &str| {
+        let path = photos.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    let role = |role: &str| format!("+++\n[permissions]\npublic_role = \"{role}\"\n+++\n");
+    write("private/_folder.md", &role("none"));
+    write("secret/_folder.md", &role("none"));
+    write("hidden/_folder.md", "+++\nhidden = true\n+++\n");
+    write("faces/_folder.md", "+++\nhide_faces = true\n+++\n");
+    write("private/open/_folder.md", &role("viewer"));
+    write("private/closed/_folder.md", &role("none"));
+    let folders = [
+        "open/trip",
+        "private/trip a/day 1",
+        "private/open/sub",
+        "private/closed/sub",
+        "hidden/x",
+        "faces/y",
+    ];
+    for folder in folders {
+        create_tagged_images(&photos, &[(&format!("{folder}/a.jpg"), "")]);
+    }
+    let server = TestServer::new(create_app(config, None).await);
+    let move_folder = async |from: &str, to: &str, confirmed: bool| {
+        let from = urlencoding::encode(from);
+        let response = server
+            .post(&format!("/_admin/api/galleries/main/folders/{from}/move"))
+            .add_header(header::COOKIE, admin_cookie())
+            .json(&serde_json::json!({"target_folder": to, "confirmed": confirmed}))
+            .await;
+        (response.status_code().as_u16(), response.text())
+    };
+    let visitor_sees = async |folder: &str| {
+        let page = server.get(&format!("/gallery/{}", folder.replace(' ', "%20")));
+        page.await.status_code() == 200
+    };
+    let exists = |file: &str| photos.join(file).exists();
+
+    assert_eq!(move_folder("_root", "open", false).await.0, 400);
+    assert_eq!(move_folder("open", "open", false).await.0, 400);
+    assert_eq!(move_folder("open", "open/trip", false).await.0, 400);
+    assert_eq!(move_folder("open/trip", "open", false).await.0, 400);
+    assert_eq!(move_folder("open/trip", "missing", false).await.0, 404);
+    assert_eq!(move_folder("missing", "open", false).await.0, 404);
+    let visitor = server
+        .post("/_admin/api/galleries/main/folders/open%2Ftrip/move")
+        .json(&serde_json::json!({"target_folder": "_root"}))
+        .await;
+    assert!(visitor.status_code().is_client_error() || visitor.status_code().is_redirection());
+    assert!(exists("open/trip/a.jpg"));
+
+    // More people could see these
+    assert!(!visitor_sees("private/trip a/day 1").await);
+    for (folder, reason) in [
+        ("private/trip a", "More people"),
+        ("hidden/x", "listed"),
+        ("faces/y", "faces"),
+    ] {
+        let (status, message) = move_folder(folder, "open", false).await;
+        assert_eq!(status, 428, "{folder}: {message}");
+        assert!(message.contains(reason), "{folder}: {message}");
+        assert!(exists(folder), "{folder}");
+    }
+
+    // These stay as they are: into another private folder, and with
+    // permissions of their own
+    assert_eq!(move_folder("private/trip a", "secret", false).await.0, 200);
+    assert!(!visitor_sees("secret/trip a/day 1").await);
+    assert_eq!(move_folder("private/closed", "_root", false).await.0, 200);
+    assert!(!visitor_sees("closed/sub").await);
+    assert_eq!(move_folder("private/open", "open", false).await.0, 200);
+    assert!(visitor_sees("open/open/sub").await);
+
+    assert_eq!(move_folder("secret/trip a", "open", true).await.0, 200);
+    assert!(visitor_sees("open/trip a/day 1").await);
+    assert!(exists("open/trip a/day 1/a.jpg") && !exists("secret/trip a"));
+
+    // A public folder that goes into a private one is private at once
+    assert_eq!(move_folder("open/trip", "private", false).await.0, 200);
+    assert!(!visitor_sees("private/trip").await && !visitor_sees("open/trip").await);
+
+    write("secret/trip/b.jpg", "");
+    let (status, message) = move_folder("private/trip", "secret", false).await;
+    assert_eq!(status, 400, "{message}");
+    assert!(message.contains("already exists") && exists("private/trip/a.jpg"));
 }

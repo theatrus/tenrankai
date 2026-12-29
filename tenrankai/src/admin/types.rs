@@ -844,6 +844,15 @@ pub struct RenameFolderResponse {
     pub new_path: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct MoveFolderRequest {
+    /// The folder to put it in, or "_root"
+    pub target_folder: String,
+    /// Move it even if more people can see it then
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct DeleteFolderResponse {
     pub success: bool,

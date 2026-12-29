@@ -12,6 +12,8 @@ pub enum AdminError {
     NotFound(String),
     AlreadyExists(String),
     BadRequest(String),
+    /// Possible, but only when the request says that it's meant
+    NeedsConfirmation(String),
     Internal(String),
 }
 
@@ -27,6 +29,7 @@ impl IntoResponse for AdminError {
             AdminError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
             AdminError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
             AdminError::AlreadyExists(msg) => (StatusCode::CONFLICT, msg),
+            AdminError::NeedsConfirmation(msg) => (StatusCode::PRECONDITION_REQUIRED, msg),
             AdminError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
             AdminError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
         };

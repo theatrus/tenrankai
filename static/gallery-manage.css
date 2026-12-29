@@ -24,6 +24,11 @@
     font-weight: bold;
 }
 
+.manage-toolbar .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 /* The buttons don't fit on a phone, so scroll to the others */
 @media (max-width: 768px) {
     .manage-toolbar {
@@ -137,11 +142,20 @@
 }
 
 /* Selection mode styling */
+.folder-item.select-mode {
+    position: relative;
+}
+
+.folder-item.selected {
+    outline: 3px solid #dc3545;
+}
+
 .image-item.select-mode {
     cursor: pointer !important;
 }
 
-.image-item .selection-checkbox {
+.image-item .selection-checkbox,
+.folder-item .selection-checkbox {
     position: absolute;
     top: 8px;
     left: 8px;
@@ -160,7 +174,8 @@
     font-weight: bold;
 }
 
-.image-item.selected .selection-checkbox {
+.image-item.selected .selection-checkbox,
+.folder-item.selected .selection-checkbox {
     background: #dc3545;
     border-color: white;
 }

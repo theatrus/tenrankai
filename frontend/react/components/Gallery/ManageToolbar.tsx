@@ -1,11 +1,19 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { galleryManageApi, FolderInfo } from '../../api/gallery-manage';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { ApiError, errorText, galleryManageApi, FolderInfo } from '../../api/gallery-manage';
 import { RenameModal } from './RenameModal';
 import { SortOrderControl } from './SortOrderControl';
 import type { SortOrder, SortDirection } from '../../types';
 
 // How the API names the root folder, whose path is empty
 const ROOT_FOLDER = '_root';
+const NO_FOLDERS = new Set<string>();
+
+function countText(images: number, folders: number): string {
+  const parts = [];
+  if (folders > 0) parts.push(`${folders} folder${folders > 1 ? 's' : ''}`);
+  if (images > 0 || folders === 0) parts.push(`${images} image${images === 1 ? '' : 's'}`);
+  return parts.join(' and ');
+}
 
 function formatFolderHierarchy(folders: FolderInfo[]): { path: string; label: string; imageCount: number }[] {
   const sorted = [...folders].sort((a, b) => a.path.localeCompare(b.path));
@@ -32,11 +40,13 @@ interface ManageToolbarProps {
   galleryName: string;
   galleryPath: string;
   selectedImages: Set<string>;
+  selectedFolders?: Set<string>;
   onHideSuccess: (hiddenImages: string[]) => void;
   onDeleteSuccess: (deletedPaths: string[]) => void;
   onMoveSuccess: (movedCount: number) => void;
   onCopySuccess: (copiedCount: number) => void;
   onRenameSuccess: () => void;
+  onFoldersChanged?: () => void;
   onCancel: () => void;
   sortOrder?: SortOrder;
   sortDirection?: SortDirection;
@@ -48,11 +58,13 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
   galleryName,
   galleryPath,
   selectedImages,
+  selectedFolders = NO_FOLDERS,
   onHideSuccess,
   onDeleteSuccess,
   onMoveSuccess,
   onCopySuccess,
   onRenameSuccess,
+  onFoldersChanged = () => window.location.reload(),
   onCancel,
   sortOrder,
   sortDirection,
@@ -69,8 +81,14 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
   const [folders, setFolders] = useState<FolderInfo[]>([]);
   const [selectedFolder, setSelectedFolder] = useState<string>('');
   const [loadingFolders, setLoadingFolders] = useState(false);
+  // Whether anything moved while the folder picker was open
+  const changed = useRef(false);
+  // Folders that more people could see in their new place
+  const [toConfirm, setToConfirm] = useState<{ path: string; reason: string }[]>([]);
 
   const count = selectedImages.size;
+  const folderCount = selectedFolders.size;
+  const total = count + folderCount;
   const paths = Array.from(selectedImages);
 
   const hierarchicalFolders = useMemo(
@@ -126,21 +144,74 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
     }
   };
 
+  const closeFolderPicker = () => {
+    if (changed.current) {
+      onFoldersChanged();
+      return;
+    }
+    setShowFolderPicker(null);
+    setSelectedFolder('');
+    setToConfirm([]);
+  };
+
+  const cannotMoveTo = (path: string) =>
+    path === galleryPath ||
+    (showFolderPicker === 'move' &&
+      Array.from(selectedFolders).some((folder) => path === folder || path.startsWith(`${folder}/`)));
+
+  const moveSelectedImages = async () => {
+    const result = await galleryManageApi.moveImages(galleryName, galleryPath, paths, selectedFolder);
+    if (result.errors.length > 0) {
+      alert('Some images could not be moved:\n' + result.errors.join('\n'));
+    }
+    return result.moved_count;
+  };
+
+  const handleMoveFolders = async () => {
+    const confirmed = toConfirm.length > 0;
+    const folderPaths = confirmed ? toConfirm.map(({ path }) => path) : Array.from(selectedFolders);
+    const waiting: typeof toConfirm = [];
+    const errors: string[] = [];
+    for (const path of folderPaths) {
+      try {
+        await galleryManageApi.moveFolder(galleryName, path, selectedFolder, confirmed);
+        changed.current = true;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 428) {
+          waiting.push({ path, reason: errorText(err) });
+        } else {
+          errors.push(`${path}: ${errorText(err)}`);
+        }
+      }
+    }
+    if (count > 0 && !confirmed && (await moveSelectedImages()) > 0) {
+      changed.current = true;
+    }
+    if (errors.length > 0) {
+      alert('Some folders could not be moved:\n' + errors.join('\n'));
+    }
+    if (waiting.length > 0) {
+      setToConfirm(waiting);
+    } else {
+      closeFolderPicker();
+    }
+  };
+
   const handleMove = async () => {
     if (!selectedFolder) return;
     setIsMoving(true);
     try {
-      const result = await galleryManageApi.moveImages(galleryName, galleryPath, paths, selectedFolder);
-      if (result.moved_count > 0) {
-        onMoveSuccess(result.moved_count);
+      if (folderCount > 0) {
+        await handleMoveFolders();
+        return;
       }
-      if (result.errors.length > 0) {
-        alert('Some images could not be moved:\n' + result.errors.join('\n'));
+      const movedCount = await moveSelectedImages();
+      if (movedCount > 0) {
+        onMoveSuccess(movedCount);
       }
-      setShowFolderPicker(null);
-      setSelectedFolder('');
+      closeFolderPicker();
     } catch (err) {
-      alert(`Failed to move images: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      alert(`Failed to move images: ${errorText(err)}`);
     } finally {
       setIsMoving(false);
     }
@@ -166,6 +237,8 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
     }
   };
 
+  const imagesOnly = folderCount > 0 ? 'This works for images only' : undefined;
+
   return (
     <>
       {sortOrder && sortDirection && imagesList && onSortChanged && (
@@ -179,46 +252,50 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
         />
       )}
       <div className="manage-toolbar">
-        <span className="manage-count">{count} selected</span>
+        <span className="manage-count">{total} selected</span>
         <button
           className="btn btn-primary"
-          disabled={count === 0 || isMoving}
+          disabled={total === 0 || isMoving}
           onClick={() => setShowFolderPicker('move')}
         >
           Move
         </button>
         <button
           className="btn btn-primary"
-          disabled={count === 0 || isCopying}
+          disabled={count === 0 || folderCount > 0 || isCopying}
+          title={imagesOnly}
           onClick={() => setShowFolderPicker('copy')}
         >
           Copy
         </button>
         <button
           className="btn btn-primary"
-          disabled={count !== 1}
-          title={count > 1 ? 'Select one image to rename it' : undefined}
+          disabled={total !== 1}
+          title={total > 1 ? 'Select one image or folder to rename it' : undefined}
           onClick={() => setShowRenameModal(true)}
         >
           Rename
         </button>
         <button
           className="btn btn-warning"
-          disabled={count === 0 || isHiding}
+          disabled={count === 0 || folderCount > 0 || isHiding}
+          title={imagesOnly}
           onClick={() => handleHide(true)}
         >
           {isHiding ? 'Hiding...' : 'Hide'}
         </button>
         <button
           className="btn btn-success"
-          disabled={count === 0 || isHiding}
+          disabled={count === 0 || folderCount > 0 || isHiding}
+          title={imagesOnly}
           onClick={() => handleHide(false)}
         >
           {isHiding ? 'Unhiding...' : 'Unhide'}
         </button>
         <button
           className="btn btn-danger"
-          disabled={count === 0 || isDeleting}
+          disabled={count === 0 || folderCount > 0 || isDeleting}
+          title={imagesOnly}
           onClick={() => setShowDeleteModal(true)}
         >
           {isDeleting ? 'Deleting...' : 'Delete'}
@@ -228,10 +305,11 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
         </button>
       </div>
 
-      {showRenameModal && count === 1 && (
+      {showRenameModal && total === 1 && (
         <RenameModal
           galleryName={galleryName}
-          path={paths[0]}
+          path={folderCount === 1 ? Array.from(selectedFolders)[0] : paths[0]}
+          isFolder={folderCount === 1}
           onSuccess={onRenameSuccess}
           onClose={() => setShowRenameModal(false)}
         />
@@ -256,9 +334,9 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
       )}
 
       {showFolderPicker && (
-        <div className="modal-overlay" onClick={() => { setShowFolderPicker(null); setSelectedFolder(''); }}>
+        <div className="modal-overlay" onClick={() => !isMoving && !isCopying && closeFolderPicker()}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h3>{showFolderPicker === 'move' ? 'Move' : 'Copy'} {count} image{count > 1 ? 's' : ''}</h3>
+            <h3>{showFolderPicker === 'move' ? 'Move' : 'Copy'} {countText(count, folderCount)}</h3>
             {loadingFolders ? (
               <p>Loading folders...</p>
             ) : (
@@ -269,26 +347,39 @@ export const ManageToolbar: React.FC<ManageToolbarProps> = ({
                     className="form-select"
                     value={selectedFolder}
                     onChange={(e) => setSelectedFolder(e.target.value)}
+                    disabled={isMoving || isCopying || toConfirm.length > 0}
                     style={{ fontFamily: 'monospace' }}
                   >
                     <option value="">Choose a folder...</option>
                     {hierarchicalFolders.map((f) => (
                       // The current folder is no destination, but the folders below it need their parent
-                      <option key={f.path} value={f.path || ROOT_FOLDER} disabled={f.path === galleryPath}>
+                      <option key={f.path} value={f.path || ROOT_FOLDER} disabled={cannotMoveTo(f.path)}>
                         {f.label} ({f.path === galleryPath ? 'current folder' : `${f.imageCount} images`})
                       </option>
                     ))}
                   </select>
                 </div>
+                {toConfirm.map(({ path, reason }) => (
+                  <p key={path} className="warning-text" role="alert">
+                    <strong>{path.split('/').pop()}</strong> has not moved yet. {reason}
+                  </p>
+                ))}
+                {folderCount > 0 && toConfirm.length === 0 && (
+                  <p>
+                    {isMoving
+                      ? 'A large folder can take a few minutes. It goes on if you leave this page.'
+                      : 'This changes the address of everything in the folder, so old links will stop working.'}
+                  </p>
+                )}
                 <div className="modal-actions">
                   <button
                     className="btn btn-primary"
                     disabled={!selectedFolder || isMoving || isCopying}
                     onClick={showFolderPicker === 'move' ? handleMove : handleCopy}
                   >
-                    {isMoving || isCopying ? 'Processing...' : showFolderPicker === 'move' ? 'Move Here' : 'Copy Here'}
+                    {isMoving || isCopying ? 'Processing...' : toConfirm.length > 0 ? 'Move Anyway' : showFolderPicker === 'move' ? 'Move Here' : 'Copy Here'}
                   </button>
-                  <button className="btn btn-secondary" onClick={() => { setShowFolderPicker(null); setSelectedFolder(''); }}>
+                  <button className="btn btn-secondary" onClick={() => !isMoving && !isCopying && closeFolderPicker()}>
                     Cancel
                   </button>
                 </div>

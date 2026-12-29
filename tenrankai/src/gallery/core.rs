@@ -1326,28 +1326,109 @@ impl Gallery {
         };
         let config = cached.metadata.as_ref().map(|m| &m.config.permissions);
 
-        // A folder that says nothing about this user is closed to them if the
-        // nearest parent that does is. Parents only take access away: what
-        // they grant beyond the gallery's permissions stays with them.
-        if !config.is_some_and(|config| config.applies_to(user)) {
-            let mut parent = folder.as_str();
-            while !parent.is_empty() {
-                parent = parent_folder(parent);
-                let parent_config = cache
-                    .get(parent)
-                    .and_then(|cached| cached.metadata.as_ref())
-                    .map(|m| &m.config.permissions)
-                    .filter(|config| config.applies_to(user));
-                if parent_config.is_some() {
-                    if !resolve(parent_config)?.can_view {
-                        return Ok(crate::permissions::RolePermissions::default());
-                    }
-                    break;
-                }
-            }
+        if !config.is_some_and(|config| config.applies_to(user))
+            && self.closed_by_parents(&cache, &folder, user)?
+        {
+            return Ok(crate::permissions::RolePermissions::default());
         }
 
         resolve(config).map(|permissions| self.limit_permissions(&folder, permissions))
+    }
+
+    /// A folder that says nothing about this user is closed to them if the
+    /// nearest parent that does is. Parents only take access away: what they
+    /// grant beyond the gallery's permissions stays with them.
+    fn closed_by_parents(
+        &self,
+        cache: &std::collections::HashMap<String, super::CachedFolderMetadata>,
+        folder: &str,
+        user: Option<&str>,
+    ) -> Result<bool, crate::permissions::PermissionError> {
+        let mut parent = folder;
+        while !parent.is_empty() {
+            parent = parent_folder(parent);
+            let config = cache
+                .get(parent)
+                .and_then(|cached| cached.metadata.as_ref())
+                .map(|metadata| &metadata.config.permissions)
+                .filter(|config| config.applies_to(user));
+            if config.is_some() {
+                let resolver =
+                    crate::permissions::PermissionResolver::new(&self.config.permissions, config);
+                return Ok(!resolver.resolve_user_permissions(user)?.can_view);
+            }
+        }
+        Ok(false)
+    }
+
+    /// What more people get to see when `folder` moves to `new_path`, because
+    /// only the folders above it kept that from them.
+    pub(crate) async fn opened_by_move(
+        &self,
+        folder: &str,
+        new_path: &str,
+    ) -> Result<Vec<&'static str>, crate::permissions::PermissionError> {
+        let cache = self.folder_cache.read_all().await;
+        let config = |folder: &str| {
+            let metadata = cache.get(folder)?.metadata.as_ref()?;
+            Some(&metadata.config)
+        };
+        let own = config(folder);
+        let parents = |folder: &str| {
+            std::iter::successors(Some(parent_folder(folder).to_string()), |folder| {
+                (!folder.is_empty()).then(|| parent_folder(folder).to_string())
+            })
+            .collect::<Vec<_>>()
+        };
+
+        // Besides visitors and everyone who is signed in, the people that the
+        // gallery or a folder above names
+        let mut users = std::collections::BTreeSet::from([None, Some("")]);
+        let permissions = parents(folder)
+            .iter()
+            .filter_map(|parent| config(parent))
+            .map(|config| &config.permissions)
+            .chain([&self.config.permissions])
+            .collect::<Vec<_>>();
+        for config in permissions {
+            users.extend(config.user_roles.iter().map(|user| Some(&*user.username)));
+        }
+        let mut opened = Vec::new();
+        for user in users {
+            // Then the folders above it don't matter, for its subfolders neither
+            if own.is_some_and(|own| own.permissions.applies_to(user)) {
+                continue;
+            }
+            let permissions = own.map(|own| &own.permissions);
+            if self.closed_by_parents(&cache, folder, user)?
+                && !self.closed_by_parents(&cache, new_path, user)?
+                && crate::permissions::PermissionResolver::new(
+                    &self.config.permissions,
+                    permissions,
+                )
+                .resolve_user_permissions(user)?
+                .can_view
+            {
+                opened.push("More people will be able to see it, because it is private now only through the folder that it is in.");
+                break;
+            }
+        }
+
+        let in_hidden = |folder: &str| {
+            parents(folder)
+                .iter()
+                .any(|parent| config(parent).is_some_and(|config| config.hidden))
+        };
+        if !own.is_some_and(|own| own.hidden) && in_hidden(folder) && !in_hidden(new_path) {
+            opened.push("It will be listed in the gallery, because it is hidden now only through the folder that it is in.");
+        }
+        if own.is_none_or(|own| own.hide_faces.is_none())
+            && self.hide_faces_in(folder).is_some()
+            && self.hide_faces_in(parent_folder(new_path)).is_none()
+        {
+            opened.push("The faces in its images will no longer be covered.");
+        }
+        Ok(opened)
     }
 
     /// Whether `permissions` keep this image from someone because it is hidden.

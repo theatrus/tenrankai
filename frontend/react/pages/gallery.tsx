@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { GalleryWithFilter } from '@components/Gallery/GalleryWithFilter';
 import { EditModal } from '../components/Editor/index.ts';
@@ -6,6 +7,8 @@ import { UploadModal, NewDropdown } from '../components/Upload/index.ts';
 import { ShareButton } from '../components/ShareModal.tsx';
 import { contentEditorApi } from '../api/content-editor.ts';
 import { galleryManageApi } from '../api/gallery-manage.ts';
+import { ManageToolbar } from '../components/Gallery/ManageToolbar.tsx';
+import { useFolderSelection } from '../hooks/useFolderSelection.ts';
 import type { GalleryData, GalleryItem, SortOrder, SortDirection } from '../types/index.ts';
 
 interface GalleryPageProps {
@@ -31,6 +34,13 @@ const GalleryPage: React.FC<GalleryPageProps> = ({
   const [selectedImages, setSelectedImages] = useState<Set<string>>(new Set());
   const [sortOrder, setSortOrder] = useState<SortOrder>(galleryData.sort_order || 'capture_time');
   const [sortDirection, setSortDirection] = useState<SortDirection>(galleryData.sort_direction || 'asc');
+
+  const { selectedFolders, clearFolders } = useFolderSelection(isManageMode);
+
+  // However edit mode ends, nothing stays selected
+  useEffect(() => {
+    if (!isManageMode) clearFolders();
+  }, [isManageMode, clearFolders]);
 
   const canManageImages = galleryData.permissions?.can_manage_images;
 
@@ -163,6 +173,25 @@ const GalleryPage: React.FC<GalleryPageProps> = ({
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [images, galleryData.gallery_name, galleryData.gallery_path, galleryData.tag, galleryData.search]);
 
+  // A folder with only subfolders has no grid
+  if (initialImages.length === 0) {
+    return isManageMode && toolbarMount && createPortal(
+      <ManageToolbar
+        galleryName={galleryData.gallery_name}
+        galleryPath={galleryData.gallery_path}
+        selectedImages={selectedImages}
+        selectedFolders={selectedFolders}
+        onHideSuccess={handleHideSuccess}
+        onDeleteSuccess={handleDeleteSuccess}
+        onMoveSuccess={handleMoveSuccess}
+        onCopySuccess={handleCopySuccess}
+        onRenameSuccess={() => window.location.reload()}
+        onCancel={handleCancelManage}
+      />,
+      toolbarMount
+    );
+  }
+
   return (
     <GalleryWithFilter
       images={images}
@@ -174,6 +203,7 @@ const GalleryPage: React.FC<GalleryPageProps> = ({
       hiddenImages={hiddenImages}
       isManageMode={isManageMode}
       selectedImages={selectedImages}
+      selectedFolders={selectedFolders}
       onToggleSelect={handleToggleSelect}
       onHideSuccess={handleHideSuccess}
       onDeleteSuccess={handleDeleteSuccess}
@@ -221,8 +251,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // Mount share button if short URL is available
   mountShareButton(galleryData);
 
-  // Only mount gallery grid if there are images
-  if (!images.length) {
+  const manageButton = document.getElementById('manage-images-btn');
+
+  // Without images, there may be folders to manage
+  if (!images.length && !manageButton) {
     return;
   }
 
@@ -231,7 +263,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const galleryUrl = galleryUrlElement?.getAttribute('data-gallery-url') || '/gallery';
 
   // Find the container for React - use the parent gallery-images div
-  const galleryImages = document.querySelector('.gallery-images');
+  const galleryImages = images.length
+    ? document.querySelector('.gallery-images')
+    : document.body.appendChild(document.createElement('div'));
   if (!galleryImages) {
     console.error('Gallery images container not found');
     return;
@@ -239,7 +273,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Find mount points
   const filterMount = document.getElementById('gallery-filter-mount');
-  const manageButton = document.getElementById('manage-images-btn');
 
   // Create toolbar mount point if owner access
   let toolbarMount: HTMLElement | null = null;
