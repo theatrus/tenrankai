@@ -1773,6 +1773,33 @@ async fn test_versions_go_along_when_an_image_is_moved_or_copied() {
 }
 
 #[tokio::test]
+async fn test_new_image_title_is_not_hidden_by_the_browser_cache() {
+    let temp_dir = TempDir::new().unwrap();
+    let config = create_admin_config_with_users(&temp_dir);
+    create_test_images(&temp_dir.path().join("photos"), 1);
+    let server = TestServer::new(create_app(config, None).await);
+    let url = "/api/gallery/main/image/test_000.jpg";
+    let as_admin = || server.get(url).add_header(header::COOKIE, admin_cookie());
+
+    let before = as_admin().await;
+    assert!(before.json::<serde_json::Value>()["image"]["title"].is_null());
+    let cache_control = before.header(header::CACHE_CONTROL);
+    assert!(cache_control.to_str().unwrap().contains("no-store"));
+
+    server
+        .put("/api/gallery/main/image-description/test_000.jpg")
+        .add_header(header::COOKIE, admin_cookie())
+        .json(&serde_json::json!({"title": "New title", "description": ""}))
+        .await
+        .assert_status_ok();
+    let after = as_admin().await.json::<serde_json::Value>();
+    assert_eq!(after["image"]["title"], "New title");
+
+    let visitor = server.get(url).await;
+    assert_eq!(visitor.header(header::CACHE_CONTROL), "public, max-age=60");
+}
+
+#[tokio::test]
 async fn test_a_renamed_folder_takes_only_its_own_files_along() {
     let temp_dir = TempDir::new().unwrap();
     let mut config = create_admin_config_with_users(&temp_dir);

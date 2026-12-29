@@ -7,6 +7,7 @@ import { ShareButton } from '../components/ShareModal.tsx';
 import { contentEditorApi } from '../api/content-editor.ts';
 import { galleryManageApi } from '../api/gallery-manage.ts';
 import type { GalleryData, GalleryItem, SortOrder, SortDirection } from '../types/index.ts';
+import { withoutTitleLine } from '../utils/markdown-title.ts';
 
 interface GalleryPageProps {
   galleryData: GalleryData;
@@ -422,19 +423,7 @@ const FolderEditor: React.FC<FolderEditorProps> = ({
 
   // Extract description without title line for editing
   // The full markdown includes "# Title\n\n..." - we show title separately
-  const descriptionWithoutTitle = useMemo(() => {
-    if (!markdownContent) return '';
-    const lines = markdownContent.split('\n');
-    const firstLine = lines[0]?.trim() || '';
-    if (firstLine.startsWith('# ')) {
-      // Skip title line and any following blank lines
-      return lines
-        .slice(1)
-        .join('\n')
-        .trim();
-    }
-    return markdownContent;
-  }, [markdownContent]);
+  const descriptionWithoutTitle = useMemo(() => withoutTitleLine(markdownContent), [markdownContent]);
 
   const handleSave = useCallback(async (title: string, markdown: string) => {
     await contentEditorApi.updateFolderDescription(
