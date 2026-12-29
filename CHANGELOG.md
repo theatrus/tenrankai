@@ -71,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep the text of the "Download" button on an image page, and of a selected filter, readable under the mouse. The "Download" button's text got the color of the button itself.
 - Play animated GIF and WebP images on their own page. Album pages keep showing their first frame, now with how long the animation takes. They stay still where faces are hidden, because only the first frame is checked for faces.
 - Let only the browser, not a proxy or CDN, cache what a signed-in person gets.
+- Prepare videos that use the full color range, such as clips from recent iPhones. They showed as "Unavailable". The server prepares all videos once more after this update.
 
 ## [0.2.1] - 2026-12-08
 

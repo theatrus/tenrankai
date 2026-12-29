@@ -15,7 +15,7 @@ pub use settings::{PreparationPlan, ReencodePolicy, StreamAction, VideoSettings,
 pub use tokio_util::sync::CancellationToken;
 
 /// Increment when changes to preparation require regenerating derivatives.
-pub const PIPELINE_VERSION: u32 = 1;
+pub const PIPELINE_VERSION: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VideoError {
