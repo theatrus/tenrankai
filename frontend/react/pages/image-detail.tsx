@@ -30,6 +30,7 @@ import { ImageControls } from '../components/ImageDetail/ImageControls.tsx';
 import { MobileTray, TrayThumbnails } from '../components/ImageDetail/MobileTray.tsx';
 import { useMediaQuery } from '../hooks/useMediaQuery.ts';
 import { formatHours } from '../utils/format-hours.ts';
+import { withoutTitleLine } from '../utils/markdown-title.ts';
 import { EditModal } from '../components/Editor/index.ts';
 import { contentEditorApi } from '../api/content-editor.ts';
 
@@ -517,7 +518,7 @@ export function ImageDetailPage({
       isOpen={isEditModalOpen}
       modalTitle="Edit Image"
       title={currentData.image.title || ''}
-      markdownContent={currentData.image.user_metadata?.description || ''}
+      markdownContent={withoutTitleLine(currentData.image.user_metadata?.description || '')}
       descriptionPlaceholder="Add image description..."
       onSave={handleSaveImageInfo}
       onClose={() => setIsEditModalOpen(false)}

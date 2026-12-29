@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show images with an AI keyword on tag pages too, to people with `can_see_ai_analysis` in the folder, and link the keywords on an image page.
 - Add the `can_see_tags` permission, which shows tags and their pages to visitors. Nobody has it by default except owners.
 - Store tags in lower case, without spaces around them or repeats, also when they are set through the API.
+- Show a new title or description of an image as soon as it is saved. After going to the image with the arrows, the page kept showing the old one for up to a minute.
+- Edit the description of an image without its title in it. Saving it again repeated the title in the description.
 - Add the gallery setting `find_duplicates`, which looks for images that are in the gallery more than once. A new admin page shows them side by side, to keep them all or to delete some after moving their captions, tags and comments to the one that stays.
 - Add the gallery setting `show_raw`, which shows ARW, CR2, CRW and DNG files that have no image with the same name. They appear with the JPEG preview inside them, so without later edits. Downloading the file still needs `can_download_raw`. A folder can have its own `show_raw` in `_folder.md`, for the folders below it too.
 - Add the setting `edited_view`, for a gallery or in the `_folder.md` of a folder, which lets people switch between all photos and the edited ones. A photo is edited if it has Lightroom or Camera Raw changes, in its XMP file or inside it, or if a photo editor saved it.

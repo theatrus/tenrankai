@@ -823,6 +823,7 @@ pub async fn image_detail_api_handler_for_named_http(
     Path((gallery_name, path)): Path<(String, String)>,
     auth: crate::login::OptionalAuth,
 ) -> Result<Response, StatusCode> {
+    let signed_in = auth.username().is_some();
     let json_response = image_detail_api_handler_for_named(
         ResolvedState(app_state),
         Path((gallery_name, path)),
@@ -832,7 +833,8 @@ pub async fn image_detail_api_handler_for_named_http(
 
     let is_video = json_response.image.video.is_some();
     let mut response = json_response.into_response();
-    if is_video {
+    // People who are signed in must see their own edits at once.
+    if is_video || signed_in {
         response.headers_mut().extend(no_cache_headers());
     } else {
         response.headers_mut().extend(short_cache_headers(60));
