@@ -457,6 +457,7 @@ impl StorageMetadataBackend {
             || !toml_data.tags.is_empty()
             || !toml_data.ai_keywords.is_empty()
             || toml_data.ai_alt_text.is_some()
+            || toml_data.ai_analyzed_at.is_some()
             || toml_data.astro.is_some()
             || !toml_data.face_checks.is_empty();
 
@@ -1100,6 +1101,27 @@ mod tests {
         // Second load should hit cache
         let loaded = backend.load("cached.jpg").await.unwrap().unwrap();
         assert_eq!(loaded.title, Some("Cached".to_string()));
+    }
+
+    #[tokio::test]
+    async fn an_analysis_without_keywords_is_saved_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = || StorageMetadataBackend::new(create_test_storage(dir.path()));
+        let mut metadata = ImageUserMetadata::new();
+        metadata.set_ai_analysis(vec![], String::new());
+        assert!(!metadata.is_toml_empty());
+        backend().save("a.jpg", &metadata).await.unwrap();
+        assert!(
+            backend()
+                .load("a.jpg")
+                .await
+                .unwrap()
+                .is_some_and(|metadata| metadata.has_ai_analysis())
+        );
+
+        metadata.clear_ai_analysis();
+        backend().save("a.jpg", &metadata).await.unwrap();
+        assert!(!dir.path().join("a.toml").exists());
     }
 
     #[tokio::test]

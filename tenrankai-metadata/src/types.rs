@@ -287,6 +287,7 @@ impl ImageUserMetadata {
             && self.tags.is_empty()
             && self.ai_keywords.is_empty()
             && self.ai_alt_text.is_none()
+            && self.ai_analyzed_at.is_none()
             && self.face_checks.is_empty()
     }
 
