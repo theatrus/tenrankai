@@ -1216,6 +1216,7 @@ body > footer p {
 
 .btn-primary:hover {
     background: var(--link-hover);
+    color: var(--bg-primary);
 }
 
 .btn-secondary {
