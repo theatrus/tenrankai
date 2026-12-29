@@ -1538,11 +1538,17 @@ impl Gallery {
         } else {
             None
         };
+        let tiff = if super::tiff::is_tiff(relative_path) {
+            Some(self.tiff_details(relative_path).await?)
+        } else {
+            None
+        };
 
         // Read image data with format-aware optimization
-        let image_data = match &raw {
-            Some(raw) => raw.exif.clone(),
-            None => {
+        let image_data = match (&raw, &tiff) {
+            (Some(raw), _) => raw.exif.clone(),
+            (_, Some(tiff)) => tiff.tags.clone(),
+            _ => {
                 self.read_image_for_metadata(relative_path, ext.as_ref())
                     .await?
             }
@@ -1557,15 +1563,14 @@ impl Gallery {
         } = self.extract_all_exif_data_from_bytes(&image_data, relative_path);
 
         // Get image dimensions from the data we have
-        let (dimensions, transformed) = match &raw {
-            Some(raw) => {
+        let (dimensions, transformed) = match (&raw, &tiff) {
+            (Some(raw), _) => {
                 capture_date = capture_date.or_else(|| raw.captured());
                 exif_camera_info = exif_camera_info.or_else(|| raw.camera_info());
                 (raw.dimensions, raw.transformed)
             }
-            None => {
-                self.extract_dimensions_from_bytes(&image_data, ext.as_ref().map(|e| e.as_str()))
-            }
+            (_, Some(tiff)) => (tiff.dimensions, tiff.transformed),
+            _ => self.extract_dimensions_from_bytes(&image_data, ext.as_ref().map(|e| e.as_str())),
         };
 
         // Get sidecar paths
@@ -1609,9 +1614,10 @@ impl Gallery {
         };
 
         // Extract ICC profile name / color description from bytes
-        let color_profile = match raw {
-            Some(raw) => raw.color_profile,
-            None => {
+        let color_profile = match (raw, tiff) {
+            (Some(raw), _) => raw.color_profile,
+            (_, Some(tiff)) => tiff.color_profile,
+            _ => {
                 self.extract_color_profile_from_bytes(&image_data, ext.as_ref().map(|e| e.as_str()))
             }
         };

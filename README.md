@@ -22,6 +22,7 @@ The name "Tenrankai" (展覧会) is Japanese for "exhibition" or "gallery show",
 - **Metadata Extraction**: EXIF data parsing including camera info, GPS coordinates, and capture dates
 - **Smart Caching**: Persistent metadata caching and image cache with background refresh
 - **Multiple Format Support**: Automatic WebP delivery for supported browsers with JPEG fallback, PNG support with transparency preservation
+- **TIFF Images**: TIFF files with 8, 16 or 32 bits per channel, shown as WebP or JPEG. Next to an image with the same name, a TIFF file is one of its versions
 - **Animated Images**: Animated GIF and WebP images play on their own page, as resized WebP, and albums show how long they take
 - **Optional AVIF Support**: Full HDR AVIF encoding/decoding with gain map preservation for HDR tone mapping (when built with AVIF feature)
 - **Color Profile Preservation**: Full ICC profile support for JPEG, PNG, WebP, and AVIF, including Display P3
@@ -1062,6 +1063,7 @@ Tenrankai preserves ICC color profiles and HDR metadata throughout the image pro
 
 - **JPEG**: Preserves ICC profiles and HDR gain maps in resized JPEG and AVIF images. HDR JPEGs use JPEG when the client does not advertise AVIF support.
 - **PNG**: Extracts ICC profiles from iCCP chunks and preserves transparency
+- **TIFF**: Keeps the ICC profile of RGB images. Images in 32-bit floating point without a profile count as linear light. CMYK images are shown without their profile, so their colors are only close. Palette images and Zstandard compression don't work
 - **WebP**: Embeds ICC profiles using libwebp-sys WebPMux API
 - **AVIF** (when built with AVIF feature): Full HDR support with advanced features:
   - Preserves ICC profiles and HDR metadata (color primaries, transfer characteristics, CLLI)

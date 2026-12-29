@@ -15,7 +15,7 @@ const PREVIEW_EXTENSIONS: &[&str] = &["arw", "cr2", "crw", "dng"];
 
 /// Displayable image extensions (lowercase)
 pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic", "heif",
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic", "heif", "tif", "tiff",
 ];
 
 /// Regex for version suffix pattern: _v followed by digits, case insensitive
@@ -30,6 +30,10 @@ pub fn is_raw_extension(ext: &str) -> bool {
 /// Check if an extension is a displayable image format
 pub fn is_image_extension(ext: &str) -> bool {
     IMAGE_EXTENSIONS.contains(&ext.to_lowercase().as_str())
+}
+
+pub(crate) fn is_tiff_extension(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("tif") || ext.eq_ignore_ascii_case("tiff")
 }
 
 /// macOS keeps its own data on `photo.jpg` in `._photo.jpg`
@@ -273,6 +277,8 @@ pub(crate) fn clips_with_photo<'a>(
 struct PrimaryKey {
     /// Higher version numbers come first (reversed for Ord)
     version_priority: std::cmp::Reverse<Option<u32>>,
+    /// The TIFF file of another image comes after it
+    master: bool,
     /// Newer modification dates come first
     mod_time: std::cmp::Reverse<Option<SystemTime>>,
 }
@@ -281,6 +287,7 @@ impl PrimaryKey {
     fn from_entry(entry: &FileEntry) -> Self {
         PrimaryKey {
             version_priority: std::cmp::Reverse(entry.version_number),
+            master: false,
             mod_time: std::cmp::Reverse(entry.modification_date),
         }
     }
@@ -349,9 +356,16 @@ where
             continue;
         }
 
-        // Determine primary image (highest version, or newest by mod time)
+        // Determine primary image (highest version, or newest by mod time).
+        // A TIFF file next to another image is mostly what that was made from.
         let mut images = images;
-        images.sort_by_key(PrimaryKey::from_entry);
+        let has_other = images
+            .iter()
+            .any(|image| !is_tiff_extension(&image.extension) && !image.in_versions_folder);
+        images.sort_by_key(|image| PrimaryKey {
+            master: has_other && is_tiff_extension(&image.extension),
+            ..PrimaryKey::from_entry(image)
+        });
         let primary = images.remove(0);
 
         // Build version list from remaining images (sorted oldest-first)
@@ -514,6 +528,35 @@ mod tests {
         assert_eq!(groups[0].raw_files.len(), 1);
         assert_eq!(groups[0].raw_files[0].format, "dng");
         assert!(groups[0].versions.is_empty());
+    }
+
+    #[test]
+    fn an_image_comes_before_the_tiff_file_it_was_made_from() {
+        let older = SystemTime::UNIX_EPOCH;
+        let newer = SystemTime::now();
+        let primary = |entries: &[(&str, Option<SystemTime>, u64)]| {
+            let groups = group_files(
+                entries.iter().copied(),
+                &HashSet::new(),
+                &HashSet::new(),
+                |p| p.to_string(),
+                |u| u.to_string(),
+            );
+            assert_eq!(groups.len(), 1);
+            assert_eq!(groups[0].all_image_paths.len(), entries.len());
+            groups[0].primary_path.clone()
+        };
+        let tiff = ("a/x.TIF", Some(newer), 1);
+        assert_eq!(primary(&[tiff]), "a/x.TIF");
+        assert_eq!(primary(&[tiff, ("a/x.jpg", Some(older), 1)]), "a/x.jpg");
+        assert_eq!(
+            primary(&[("a/x_v2.tiff", None, 1), ("a/x.jpg", Some(newer), 1)]),
+            "a/x_v2.tiff"
+        );
+        assert_eq!(
+            primary(&[tiff, ("a/__versions/x.jpg", Some(older), 1)]),
+            "a/x.TIF"
+        );
     }
 
     #[test]

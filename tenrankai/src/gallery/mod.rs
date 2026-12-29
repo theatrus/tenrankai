@@ -22,6 +22,7 @@ pub(crate) mod raw_preview;
 pub mod raw_render;
 pub(crate) mod rename;
 mod task_deduplicator;
+mod tiff;
 mod types;
 pub(crate) mod video;
 mod video_http;

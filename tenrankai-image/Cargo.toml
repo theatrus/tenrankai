@@ -16,6 +16,7 @@ heif = ["dep:libheif-rs", "dep:four-cc", "dep:quick-xml"]
 image.workspace = true
 fast_image_resize.workspace = true
 imageproc.workspace = true
+tiff.workspace = true
 flate2.workspace = true
 rgb.workspace = true
 roxmltree = "0.21"
