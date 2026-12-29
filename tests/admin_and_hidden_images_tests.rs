@@ -2157,6 +2157,26 @@ async fn test_search_by_type() {
 }
 
 #[tokio::test]
+async fn test_edit_button_only_where_there_are_images() {
+    let temp_dir = TempDir::new().unwrap();
+    let config = create_admin_config_with_users(&temp_dir);
+    let photos_dir =
+        std::path::PathBuf::from(&config.galleries.as_ref().unwrap()[0].source_directory);
+    create_tagged_images(&photos_dir, &[("trips/2024/beach.jpg", "")]);
+    let server = TestServer::new(create_app(config, None).await);
+    let cookie = create_auth_cookie("testadmin", TEST_COOKIE_SECRET);
+    for (folder, shown) in [("trips", false), ("trips/2024", true)] {
+        let html = server
+            .get(&format!("/gallery/{folder}"))
+            .add_header(header::COOKIE, HeaderValue::from_str(&cookie).unwrap())
+            .await
+            .text();
+        assert!(html.contains("new-dropdown-mount"), "{folder}");
+        assert_eq!(html.contains("manage-images-btn"), shown, "{folder}");
+    }
+}
+
+#[tokio::test]
 async fn test_search_leaves_out_filenames_that_are_not_shown() {
     use tenrankai::config::ImageIndexingMode;
 
