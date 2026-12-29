@@ -132,6 +132,7 @@
 .filter-btn.active:hover {
     background: var(--link-hover);
     border-color: var(--link-hover);
+    color: var(--bg-primary);
 }
 
 .filter-btn.disabled {

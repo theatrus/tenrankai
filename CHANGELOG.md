@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Never use the label of an image as its filename. With `image_indexing = "unique_id"` or `"sequence"`, sorting by hand saved an order that matched no files, and the previews on the home page gave away the filenames.
 - Fix sorting by hand: dragging an image did not always move it, and a folder inside another folder showed no images to sort.
 - Show the edges of an image in the zoom circle too. The circle was cut off at the edge of the image, and a strip along each side never came into view.
+- Keep the text of the "Download" button on an image page, and of a selected filter, readable under the mouse. The "Download" button's text got the color of the button itself.
 - Play animated GIF and WebP images on their own page. Album pages keep showing their first frame, now with how long the animation takes. They stay still where faces are hidden, because only the first frame is checked for faces.
 
 ## [0.2.1] - 2026-12-08
