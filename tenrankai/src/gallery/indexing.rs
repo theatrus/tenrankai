@@ -10,6 +10,8 @@ pub struct ImageIndexer {
     path_to_index: HashMap<String, String>,
     /// Maps from index back to path (for sequence and unique_id modes)
     index_to_path: HashMap<String, String>,
+    /// Position of an image in its folder, by name (for unique_id mode)
+    positions: HashMap<String, usize>,
 }
 
 impl ImageIndexer {
@@ -19,6 +21,7 @@ impl ImageIndexer {
             mode,
             path_to_index: HashMap::new(),
             index_to_path: HashMap::new(),
+            positions: HashMap::new(),
         }
     }
 
@@ -36,6 +39,7 @@ impl ImageIndexer {
         // Clear existing mappings before building new index
         self.path_to_index.clear();
         self.index_to_path.clear();
+        self.positions.clear();
 
         match self.mode {
             ImageIndexingMode::Filename => {
@@ -96,6 +100,19 @@ impl ImageIndexer {
                     self.path_to_index.insert(path.clone(), index_str.clone());
                     self.index_to_path.insert(index_str, path.clone());
                 }
+
+                let mut images: Vec<_> = self
+                    .path_to_index
+                    .keys()
+                    .filter(|path| !super::grouping::is_version_file(path))
+                    .map(|path| (folder_of(path), path))
+                    .collect();
+                images.sort();
+                for folder in images.chunk_by(|a, b| a.0 == b.0) {
+                    for (position, (_, path)) in folder.iter().enumerate() {
+                        self.positions.insert(path.to_string(), position + 1);
+                    }
+                }
             }
         }
     }
@@ -109,11 +126,9 @@ impl ImageIndexer {
     pub fn get_path<'a>(&'a self, index: &str) -> Option<&'a str> {
         match self.mode {
             ImageIndexingMode::Filename => {
-                // For filename mode, we need to return a reference from self
-                // So we need to check if this index exists in our path_to_index map
+                // The index is the path itself
                 self.path_to_index
-                    .iter()
-                    .find(|(_path, idx)| idx.as_str() == index)
+                    .get_key_value(index)
                     .map(|(path, _)| path.as_str())
             }
             _ => self.index_to_path.get(index).map(|s| s.as_str()),
@@ -151,121 +166,31 @@ impl ImageIndexer {
                 }
             }
             ImageIndexingMode::UniqueId => {
-                // For unique ID mode, find the sequence position within the folder
-                // Only count primary images (not versions) for sequence numbering
-                let folder = Path::new(path)
-                    .parent()
-                    .and_then(|p| p.to_str())
-                    .unwrap_or("");
-
-                // Get all PRIMARY paths in the same folder (excluding version files) and sort them
-                let mut folder_paths: Vec<_> = self
-                    .path_to_index
-                    .keys()
-                    .filter(|p| {
-                        Path::new(p)
-                            .parent()
-                            .and_then(|parent| parent.to_str())
-                            .unwrap_or("")
-                            == folder
-                            && !super::grouping::is_version_file(p)
-                    })
-                    .cloned()
-                    .collect();
-                folder_paths.sort();
-
-                // If the path itself is a version file, use its canonical (primary) path for lookup
-                let lookup_path = if super::grouping::is_version_file(path) {
-                    super::grouping::canonical_metadata_path(path)
+                // Versions count as the image they belong to
+                let position = if super::grouping::is_version_file(path) {
+                    self.positions
+                        .get(&super::grouping::canonical_metadata_path(path))
                 } else {
-                    path.to_string()
+                    self.positions.get(path)
                 };
-
-                if let Some(pos) = folder_paths.iter().position(|p| *p == lookup_path) {
-                    format!("Image {}", pos + 1)
-                } else {
-                    // Fallback to filename if not found
-                    Path::new(path)
+                match position {
+                    Some(position) => format!("Image {position}"),
+                    None => Path::new(path)
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or(path)
-                        .to_string()
+                        .to_string(),
                 }
             }
         }
     }
+}
 
-    /// Build index for a folder's images
-    #[allow(dead_code)]
-    pub fn build_folder_index(&mut self, folder_path: &str, image_paths: &[String]) {
-        // For folder-specific indexing, we need to handle the folder path prefix
-        let _folder_prefix = if folder_path.is_empty() {
-            String::new()
-        } else {
-            format!("{}/", folder_path)
-        };
-
-        match self.mode {
-            ImageIndexingMode::Filename => {
-                // For filename mode, keep the full relative path
-                for path in image_paths {
-                    self.path_to_index.insert(path.clone(), path.clone());
-                }
-            }
-            ImageIndexingMode::Sequence => {
-                // Group by folder and assign sequences within each folder
-                let mut folder_images: HashMap<String, Vec<String>> = HashMap::new();
-
-                for path in image_paths {
-                    let folder = Path::new(path)
-                        .parent()
-                        .and_then(|p| p.to_str())
-                        .unwrap_or("");
-                    folder_images
-                        .entry(folder.to_string())
-                        .or_default()
-                        .push(path.clone());
-                }
-
-                // Sort and index each folder's images separately
-                for (folder, mut images) in folder_images {
-                    images.sort();
-                    for (index, path) in images.iter().enumerate() {
-                        let index_key = if folder.is_empty() {
-                            (index + 1).to_string()
-                        } else {
-                            format!("{}/{}", folder, index + 1)
-                        };
-                        self.path_to_index.insert(path.clone(), index_key.clone());
-                        self.index_to_path.insert(index_key, path.clone());
-                    }
-                }
-            }
-            ImageIndexingMode::UniqueId => {
-                // Generate unique IDs maintaining folder structure
-                for path in image_paths {
-                    let id = generate_unique_id(path);
-
-                    // Include folder path in the index
-                    let index_str =
-                        if let Some(parent) = Path::new(path).parent().and_then(|p| p.to_str()) {
-                            if parent.is_empty() {
-                                id.clone()
-                            } else {
-                                // Always use forward slashes for URLs, regardless of OS
-                                let parent_with_forward_slashes = parent.replace('\\', "/");
-                                format!("{}/{}", parent_with_forward_slashes, id)
-                            }
-                        } else {
-                            id.clone()
-                        };
-
-                    self.path_to_index.insert(path.clone(), index_str.clone());
-                    self.index_to_path.insert(index_str, path.clone());
-                }
-            }
-        }
-    }
+fn folder_of(path: &str) -> &str {
+    Path::new(path)
+        .parent()
+        .and_then(|parent| parent.to_str())
+        .unwrap_or("")
 }
 
 /// Generate a unique base36 identifier from a path
@@ -404,5 +329,26 @@ mod tests {
 
         assert_eq!(indexer.get_display_name("photo.png"), "Image 1"); // Only image in root
         assert_eq!(indexer.get_display_name("folder/image.jpg"), "Image 1"); // First in folder alphabetically
+    }
+
+    #[test]
+    fn unique_id_names_count_the_images_of_each_folder() {
+        let mut indexer = ImageIndexer::new(ImageIndexingMode::UniqueId);
+        let paths = ["b/c.jpg", "b/a_v2.jpg", "b/a.jpg", "a.jpg", "b.jpg"].map(String::from);
+        indexer.build_index(&paths);
+
+        for (path, name) in [
+            ("a.jpg", "Image 1"),
+            ("b.jpg", "Image 2"),
+            ("b/a.jpg", "Image 1"),
+            ("b/c.jpg", "Image 2"),
+            ("b/a_v2.jpg", "Image 1"),
+            ("b/unknown.jpg", "unknown.jpg"),
+        ] {
+            assert_eq!(indexer.get_display_name(path), name, "{path}");
+        }
+
+        indexer.build_index(&paths[2..]);
+        assert_eq!(indexer.get_display_name("b/c.jpg"), "c.jpg");
     }
 }

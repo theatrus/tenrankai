@@ -421,13 +421,16 @@ impl Gallery {
         }
     }
 
-    pub(crate) fn is_image(&self, file_name: &str) -> bool {
-        grouping::get_extension(file_name).is_some_and(grouping::is_image_extension)
+    pub(crate) fn is_image(&self, path: &str) -> bool {
+        !grouping::is_hidden_file(path)
+            && grouping::get_extension(path).is_some_and(grouping::is_image_extension)
     }
 
-    pub(crate) fn is_media(&self, file_name: &str) -> bool {
-        self.is_image(file_name)
-            || (self.config.video.is_some() && tenrankai_video::is_video_path(file_name))
+    pub(crate) fn is_media(&self, path: &str) -> bool {
+        self.is_image(path)
+            || (self.config.video.is_some()
+                && !grouping::is_hidden_file(path)
+                && tenrankai_video::is_video_path(path))
     }
 
     /// Returns the source directory path for filesystem-based sources.

@@ -1841,6 +1841,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_scan_leaves_out_hidden_files() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let photos = directory.path().join("photos");
+        std::fs::create_dir_all(photos.join("trip")).unwrap();
+        for name in ["trip/a.png", "trip/._a.png", ".b.png"] {
+            image::RgbImage::new(4, 4).save(photos.join(name)).unwrap();
+        }
+        let cache = directory.path().join("cache");
+        let gallery = Gallery::new(
+            crate::GallerySystemConfig::default(),
+            create_test_storage(photos.to_str().unwrap()),
+            create_test_storage(cache.to_str().unwrap()),
+        );
+        gallery.refresh_all_metadata().await.unwrap();
+
+        let cache = gallery.image_cache.read_all().await;
+        assert_eq!(cache.keys().collect::<Vec<_>>(), ["trip/a.png"]);
+    }
+
+    #[tokio::test]
     #[ignore = "requires specific test image that isn't in repository"]
     async fn test_location_extraction_a7c5795() {
         // Create a test gallery instance

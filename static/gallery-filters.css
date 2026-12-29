@@ -22,9 +22,10 @@
 
 .gallery-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: var(--spacing-md);
-    flex-shrink: 0;
 }
 
 .gallery-search input {
