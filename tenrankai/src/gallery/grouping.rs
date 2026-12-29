@@ -238,6 +238,36 @@ pub(crate) fn raws_without_image<'a>(paths: impl Iterator<Item = &'a str>) -> Ha
         .collect()
 }
 
+/// Of these `clips` of Live Photos, the ones that have their photo next to
+/// them: an image with the same name. Only one for each photo.
+pub(crate) fn clips_with_photo<'a>(
+    clips: Vec<&'a str>,
+    paths: impl Iterator<Item = &'a str>,
+) -> HashSet<String> {
+    let split = |path: &'a str| path.rsplit_once('/').unwrap_or(("", path));
+    let mut by_photo: HashMap<(&str, &str), &str> = HashMap::new();
+    for clip in clips {
+        let (folder, name) = split(clip);
+        let first = by_photo.entry((folder, get_stem(name))).or_insert(clip);
+        *first = clip.min(first);
+    }
+    if by_photo.is_empty() {
+        return HashSet::new();
+    }
+    paths
+        .filter(|path| {
+            !is_hidden_file(path) && get_extension(split(path).1).is_some_and(is_image_extension)
+        })
+        .filter_map(|path| {
+            let (folder, name) = split(path);
+            let photo = extract_base_name(name);
+            by_photo
+                .get(&(folder, photo.as_str()))
+                .map(|clip| clip.to_string())
+        })
+        .collect()
+}
+
 /// Comparison key for determining primary image
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct PrimaryKey {
@@ -261,11 +291,13 @@ impl PrimaryKey {
 /// # Arguments
 /// * `entries` - Iterator of (path, modification_date, file_size) tuples
 /// * `shown_raws` - RAW files to show as images
+/// * `live_clips` - Clips of Live Photos that belong to an image
 /// * `url_builder` - Function to build URL identifiers from paths
 /// * `thumbnail_builder` - Function to build thumbnail URLs from URL identifiers
 pub(crate) fn group_files<'a, I, F, T>(
     entries: I,
     shown_raws: &HashSet<String>,
+    live_clips: &HashSet<String>,
     url_builder: F,
     thumbnail_builder: T,
 ) -> Vec<ImageGroup>
@@ -277,9 +309,18 @@ where
     // Parse all entries into FileEntry structs
     let file_entries: Vec<FileEntry> = entries
         .filter_map(|(path, mod_date, size)| FileEntry::from_path(path, mod_date, size))
-        .map(|entry| FileEntry {
-            is_image: entry.is_image || shown_raws.contains(&entry.path),
-            ..entry
+        .map(|entry| {
+            if live_clips.contains(&entry.path) {
+                return FileEntry {
+                    is_image: false,
+                    base_name: get_stem(&entry.filename).to_string(),
+                    ..entry
+                };
+            }
+            FileEntry {
+                is_image: entry.is_image || shown_raws.contains(&entry.path),
+                ..entry
+            }
         })
         .collect();
 
@@ -298,6 +339,9 @@ where
     for (base_name, entries) in groups {
         // Separate images and RAW files
         let raws: Vec<_> = entries.iter().filter(|e| e.is_raw).cloned().collect();
+        let live_clip = (entries.iter())
+            .find(|e| live_clips.contains(&e.path))
+            .map(|e| e.path.clone());
         let images: Vec<_> = entries.into_iter().filter(|e| e.is_image).collect();
 
         if images.is_empty() {
@@ -347,6 +391,7 @@ where
             raw_files,
             versions,
             base_name,
+            live_clip,
         });
     }
 
@@ -459,6 +504,7 @@ mod tests {
         let groups = group_files(
             entries.iter().map(|(p, m, s)| (*p, *m, *s)),
             &HashSet::new(),
+            &HashSet::new(),
             |p| p.to_string(),
             |u| format!("{}/thumbnail", u),
         );
@@ -480,6 +526,7 @@ mod tests {
 
         let groups = group_files(
             entries.iter().map(|(p, m, s)| (*p, *m, *s)),
+            &HashSet::new(),
             &HashSet::new(),
             |p| p.to_string(),
             |u| format!("{}/thumbnail", u),
@@ -506,6 +553,7 @@ mod tests {
 
         let groups = group_files(
             entries.iter().map(|(p, m, s)| (*p, *m, *s)),
+            &HashSet::new(),
             &HashSet::new(),
             |p| p.to_string(),
             |u| format!("{}/thumbnail", u),
@@ -544,6 +592,7 @@ mod tests {
         let groups = group_files(
             [("photo.arw", None, 5), ("photo.dng", None, 7)].into_iter(),
             &shown,
+            &HashSet::new(),
             |p| p.to_string(),
             |u| u.to_string(),
         );

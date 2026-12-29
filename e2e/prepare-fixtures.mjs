@@ -174,7 +174,7 @@ function prepareFixtures() {
   const videoRoot = join(HERE, 'fixtures', 'video-photos');
   rmSync(videoRoot, { recursive: true, force: true });
   const permissions = `[permissions]\npublic_role = "viewer"\n[permissions.roles.viewer]\nname = "viewer"\npermissions = { can_view = true, can_download_gallery = true }\n[permissions.roles.owner]\nname = "owner"\npermissions = { can_view = true, owner_access = true, can_manage_images = true, can_download_original = true, can_read_metadata = true, can_edit_content = true, can_set_picks = true, can_add_comments = true, can_see_technical_details = true, can_see_exact_dates = true, can_see_location = true }\n[[permissions.user_roles]]\nusername = "e2euser"\nroles = ["owner"]\n`;
-  for (const folder of ['clips', 'private', 'uploads', 'archives']) {
+  for (const folder of ['clips', 'private', 'uploads', 'archives', 'live']) {
     mkdirSync(join(videoRoot, folder), { recursive: true });
     const folderPermissions = folder === 'private' ? permissions.replace('public_role = "viewer"', 'public_role = "none"') : permissions;
     const hidden = (folder === 'clips' || folder === 'archives') ? 'hidden_images = ["hidden.mov"]\n' : '';
@@ -198,6 +198,12 @@ function prepareFixtures() {
   copyFileSync(join(videoRoot, 'private', '_folder.md'), join(videoRoot, 'archives', 'private', '_folder.md'));
   copyFileSync(join(videoRoot, 'clips', 'scene.mov'), join(videoRoot, 'archives', 'private', 'secret.mov'));
   writeFileSync(join(videoRoot, 'clips', 'broken.mov'), 'This is not a video file.');
+  // A Live Photo as iPhones store it: a photo, and a clip with an identifier
+  writeFileSync(join(videoRoot, 'live', 'beach.png'), solidPng(240, 160, [220, 180, 90]));
+  writeFileSync(join(videoRoot, 'live', 'other.png'), solidPng(240, 160, [90, 180, 120]));
+  execFileSync(ffmpeg, [...common, '-i', join(videoRoot, 'clips', 'scene.mov'), '-c', 'copy', '-t', '3',
+    '-movflags', 'use_metadata_tags', '-metadata', 'com.apple.quicktime.content.identifier=E2E',
+    join(videoRoot, 'live', 'beach.mov')]);
 
   // The specs change which faces are hidden, so start without a sidecar.
   const faceRoot = join(HERE, 'fixtures', 'face-photos');

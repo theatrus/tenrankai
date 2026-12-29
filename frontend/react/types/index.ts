@@ -104,6 +104,8 @@ export interface LinkedImage {
 export interface ImageInfo {
   media_kind?: 'image' | 'video';
   video?: VideoInfo;
+  /** The clip of a Live Photo */
+  live_clip?: VideoInfo;
   path: string;
   name: string;
   title?: string;

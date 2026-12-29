@@ -1177,6 +1177,15 @@ impl Gallery {
                 (None, None, true) // No group found, assume primary
             };
 
+        let live_clip = match self.live_clip_of(relative_path).await {
+            Some(clip) => {
+                let url_id = self.build_url_identifier(&clip).await;
+                let technical = permissions.can_see_technical_details;
+                self.video_info(&clip, &url_id, technical).await
+            }
+            None => None,
+        };
+
         let mut info = ImageInfo {
             media_kind: if tenrankai_video::is_video_path(relative_path) {
                 "video"
@@ -1190,6 +1199,7 @@ impl Gallery {
                     permissions.can_see_technical_details,
                 )
                 .await,
+            live_clip,
             label: StdPath::new(relative_path)
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -1450,12 +1460,17 @@ impl Gallery {
 
     pub(crate) async fn is_hidden_image(&self, image_path: &str) -> bool {
         let folder = super::grouping::listed_folder(parent_folder(image_path));
-        self.folder_cache
-            .read_all()
-            .await
-            .get(&folder)
-            .and_then(|cached| cached.metadata.as_ref())
-            .is_some_and(|metadata| metadata.config.hides(image_path))
+        let folders = self.folder_cache.read_all().await;
+        let Some(cached) = folders.get(&folder) else {
+            return false;
+        };
+        cached.metadata.as_ref().is_some_and(|metadata| {
+            metadata.config.hides(image_path)
+                || cached.image_groups.iter().any(|group| {
+                    group.live_clip.as_deref() == Some(image_path)
+                        && metadata.config.hides(&group.primary_path)
+                })
+        })
     }
 
     async fn can_view_folder(&self, folder_path: &str, user: Option<&str>) -> bool {

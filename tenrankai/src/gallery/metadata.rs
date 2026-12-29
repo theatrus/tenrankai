@@ -28,6 +28,8 @@ struct FolderEntryClassification {
     total_size: u64,
     /// RAW files shown as images
     shown_raws: std::collections::HashSet<String>,
+    /// Clips of Live Photos that belong to an image
+    live_clips: std::collections::HashSet<String>,
 }
 
 #[derive(Default)]
@@ -300,6 +302,7 @@ impl Gallery {
             .map(|entry| in_folder(&entry.path))
             .collect();
         let shown_raws = self.shown_raws(files.iter().map(String::as_str));
+        let live_clips = self.live_clips(files.iter().map(String::as_str));
 
         for entry in entries {
             let name = entry.path.rsplit('/').next().unwrap_or(&entry.path);
@@ -327,7 +330,7 @@ impl Gallery {
                     .as_ref()
                     .is_some_and(|e| super::grouping::is_raw_extension(e));
 
-                if is_displayable_image {
+                if is_displayable_image && !live_clips.contains(&full_path) {
                     images.push(full_path.clone());
                 }
 
@@ -343,6 +346,7 @@ impl Gallery {
             subdirectories,
             images,
             shown_raws,
+            live_clips,
             groupable_files,
             total_size,
         }
@@ -552,6 +556,7 @@ impl Gallery {
                 .iter()
                 .map(|(p, m, s)| (p.as_str(), *m, *s)),
             &classified.shown_raws,
+            &classified.live_clips,
             |path| {
                 indexer
                     .get_index(path)
@@ -774,6 +779,7 @@ impl Gallery {
                 indexer.build_index(&all_paths);
                 drop(indexer);
                 self.collect_raw_edits().await;
+                self.collect_live_photo_clips().await;
                 self.link_exports().await;
                 return Ok(());
             }
@@ -1041,6 +1047,7 @@ impl Gallery {
                 .filter_map(|(folder, (metadata, _))| Some((folder, &metadata.as_ref()?.config))),
         );
         let shown_raws = self.shown_raws(files_in(&all_entries));
+        let live_clips = self.live_clips(files_in(&all_entries));
 
         // 4. Build parent -> direct children mapping
         // For each folder: (subdirectory names, image paths)
@@ -1086,7 +1093,7 @@ impl Gallery {
                 let file_size = entry.metadata.as_ref().map(|m| m.size).unwrap_or(0);
                 *folder_direct_sizes.entry(parent.clone()).or_default() += file_size;
 
-                if is_displayable_image {
+                if is_displayable_image && !live_clips.contains(&entry.path) {
                     children.1.push(entry.path.clone()); // full image path
                 }
             }
@@ -1320,6 +1327,7 @@ impl Gallery {
             let image_groups = super::grouping::group_files(
                 groupable_files.iter().map(|(p, m, s)| (p.as_str(), *m, *s)),
                 &shown_raws,
+                &live_clips,
                 |path| {
                     indexer
                         .get_index(path)
@@ -1481,6 +1489,10 @@ impl Gallery {
             return true;
         }
 
+        if cached.live_photo_clip.is_none() && tenrankai_video::is_video_path(relative_path) {
+            return true;
+        }
+
         if cached.edited.is_none()
             && !tenrankai_video::is_video_path(relative_path)
             && (self.edited_view_in(parent_folder(relative_path))
@@ -1635,6 +1647,7 @@ impl Gallery {
             transformed,
             jpeg_gain_map,
             animation_ms,
+            live_photo_clip: None,
             edited: Some(edited),
             raw_edits,
             source_times: None,
@@ -1802,11 +1815,12 @@ impl Gallery {
     ) {
         // PersistentCache handles dirty tracking automatically
         self.set_raw_edits(&path, metadata.raw_edits.as_ref());
+        self.set_live_photo_clip(&path, metadata.live_photo_clip == Some(true));
         self.image_cache.insert(path, metadata).await;
     }
 }
 
-fn files_in(entries: &[StorageEntry]) -> impl Iterator<Item = &str> {
+fn files_in(entries: &[StorageEntry]) -> impl Iterator<Item = &str> + Clone {
     entries
         .iter()
         .filter(|entry| !entry.is_dir)

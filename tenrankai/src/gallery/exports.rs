@@ -363,6 +363,7 @@ mod tests {
             transformed: false,
             jpeg_gain_map: Some(false),
             animation_ms: None,
+            live_photo_clip: None,
             edited: Some(edited),
             raw_edits: None,
             source_times: None,

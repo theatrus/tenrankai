@@ -599,6 +599,13 @@ permission. Technical details, exact dates, and GPS follow the existing metadata
 permissions. Captions and picks use extension-qualified video sidecars such as
 `clip.mov.md` and `clip.mov.toml`, keeping same-stem photos independent.
 
+A Live Photo from an iPhone shows as one photo, with a button on its page that
+plays the clip. For this, the photo and the clip have to be in the same folder
+with the same name (`IMG_1234.HEIC` and `IMG_1234.MOV`), and the clip needs the
+identifier that the iPhone writes in it. The clip is hidden, moved, copied,
+renamed and deleted together with its photo. The zip file of a folder has only
+the photo. Without `[video]`, clips don't show and stay where they are.
+
 Video detail links include Open Graph metadata for the prepared MP4 by default,
 with the poster retained for clients that show image previews. Disable **Allow
 video embeds in link previews** in the gallery's admin settings, or set

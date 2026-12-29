@@ -206,14 +206,34 @@ impl Gallery {
         self.is_media(path) || super::raw_preview::is_raw(path)
     }
 
-    /// The files of an image, and where they go. The sidecars come first: they
-    /// can hold which faces to hide.
+    /// The files of an image, and where they go, with the clip of a Live Photo
     async fn plan_image(
         &self,
         source: &str,
         target: &str,
         name: &str,
     ) -> Result<FileGroup, String> {
+        let mut copies = self.plan_file(source, target, name).await?;
+        let from = in_folder(source, name);
+        let clip = (self.live_clip_file(&from).await)
+            .map_err(|e| format!("Failed to look for the clip of {from}: {e}"))?;
+        if let Some(clip) = clip {
+            copies.extend(self.plan_file(source, target, filename(&clip)).await?);
+        }
+        Ok(FileGroup {
+            name: name.to_string(),
+            copies,
+            ..Default::default()
+        })
+    }
+
+    /// The sidecars come first: they can hold which faces to hide.
+    async fn plan_file(
+        &self,
+        source: &str,
+        target: &str,
+        name: &str,
+    ) -> Result<Vec<FileCopy>, String> {
         let storage = &self.source_storage;
         let from = in_folder(source, name);
         let to = in_folder(target, name);
@@ -255,11 +275,7 @@ impl Gallery {
                 .into_iter()
                 .map(|(from, to)| copy(from, to)),
         );
-        Ok(FileGroup {
-            name: name.to_string(),
-            copies,
-            ..Default::default()
-        })
+        Ok(copies)
     }
 
     /// The versions of an image in the `__versions` folder of `source`, and
@@ -319,19 +335,29 @@ impl Gallery {
         let turn = self.change_files().await?;
         let mut done = ImagesDone::default();
         let mut groups = Vec::new();
+        // They would show as videos of their own
+        let clips = self.clips_without(paths).await?;
         for path in paths.iter().collect::<BTreeSet<_>>() {
-            match self.source_storage.metadata(path).await {
-                Ok(metadata) => groups.push(FileGroup {
-                    name: path.clone(),
-                    deletes: vec![FileDelete {
-                        path: path.clone(),
+            let mut files = vec![path.clone()];
+            files.extend(clips.get(path).cloned());
+            let mut deletes = Vec::new();
+            for file in &files {
+                match self.source_storage.metadata(file).await {
+                    Ok(metadata) => deletes.push(FileDelete {
+                        path: file.clone(),
                         size: metadata.size,
-                    }],
-                    gone: vec![path.clone()],
-                    delete_unused_sidecars: vec![path.clone()],
+                    }),
+                    Err(e) => done.errors.push(format!("Failed to delete {path}: {e}")),
+                }
+            }
+            if deletes.len() == files.len() {
+                groups.push(FileGroup {
+                    name: path.clone(),
+                    deletes,
+                    gone: files.clone(),
+                    delete_unused_sidecars: files,
                     ..Default::default()
-                }),
-                Err(e) => done.errors.push(format!("Failed to delete {path}: {e}")),
+                });
             }
         }
         let folder = |path: &String| path.rsplit_once('/').map_or("", |(f, _)| f).to_string();

@@ -600,6 +600,13 @@ impl Gallery {
             return Err(e);
         }
 
+        // Without waiting for a rescan to read the new files
+        for copy in &group.copies {
+            if self.is_live_photo_clip(&copy.from) {
+                self.set_live_photo_clip(&copy.to, true);
+            }
+        }
+
         let mut doomed: Vec<&str> = Vec::new();
         if group.is_move {
             doomed.extend(group.copies.iter().map(|copy| copy.from.as_str()));
