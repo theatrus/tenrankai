@@ -688,14 +688,15 @@ impl Gallery {
             None => storage.copy(&copy.from, &copy.to).await,
         };
         if let Err(e) = result {
-            // Another server with the same files may have been faster
-            if again && size(&copy.from).await?.is_none() && size(&copy.to).await?.is_some() {
-                return Ok(false);
+            // Not every storage says that this was the reason
+            if copy.content.is_none() && size(&copy.from).await?.is_none() {
+                // Another server with the same files may have been faster
+                if again && size(&copy.to).await?.is_some() {
+                    return Ok(false);
+                }
+                return Err(StepError::Conflict(format!("{} is gone", copy.from)));
             }
-            return Err(match e {
-                StorageError::NotFound(path) => StepError::Conflict(format!("{path} is gone")),
-                e => e.into(),
-            });
+            return Err(e.into());
         }
         storage.sync(&copy.to).await?;
         Ok(true)
@@ -840,6 +841,8 @@ mod tests {
             self.change().await;
             self.to_the_end(async move { files.copy(&from, &to).await })
                 .await
+                // As from S3
+                .map_err(|e| StorageError::Other(e.to_string()))
         }
         async fn delete(&self, path: &str) -> Result<(), StorageError> {
             self.change().await;
@@ -1229,6 +1232,44 @@ mod tests {
         let mut after = before.clone();
         after.remove("__unfinished/1.json");
         assert_eq!(tree(source.path()), after);
+    }
+
+    #[tokio::test]
+    async fn ends_when_an_original_is_gone_after_the_stop() {
+        let source = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        set_up(source.path());
+        let storage = Arc::new(Stopping {
+            files: Arc::new(FilesystemStorage::new(source.path())),
+            how: Stop::ShutDown,
+            changes_left: AtomicUsize::new(usize::MAX),
+            stopped: CancellationToken::new(),
+            changing: Default::default(),
+        });
+        let gallery = open(storage, source.path(), cache.path()).await;
+        let groups = ["gone.jpg", "a.jpg"].map(|name| FileGroup {
+            name: name.into(),
+            is_move: true,
+            copies: vec![FileCopy {
+                from: format!("trip/{name}"),
+                to: format!("other/{name}"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let job = FileJob {
+            groups: groups.into(),
+            ..Default::default()
+        };
+        let folder = source.path().join(RECORDS);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("1.json"), serde_json::to_vec(&job).unwrap()).unwrap();
+
+        let finished = tokio::time::timeout(RETRY_PAUSES[0] / 2, gallery.finish_all());
+        finished.await.expect("tries again").unwrap();
+        assert!(!folder.exists());
+        assert!(source.path().join("other/a.jpg").exists());
+        assert!(!source.path().join("trip/a.jpg").exists());
     }
 
     #[tokio::test]
