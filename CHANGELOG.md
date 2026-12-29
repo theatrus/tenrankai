@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show the right year in the footer. It ignored leap years, so since December 18 it has said 2027.
 - Apply a folder's access restrictions to its subfolders, as documented. A subfolder of a private folder was public unless it had `[permissions]` of its own.
 - Keep folders that a user may not view out of gallery listings, folder previews, and the gallery preview, which gave away their names and file names.
+- Delete the captions, tags and other details of an image or video with it. They stayed, and kept its folder from being deleted. Such leftovers no longer keep a folder from being deleted.
 - Delete the resized copies of an image when it is deleted, moved, or replaced by an upload. They stayed available at their old address, and an upload with the same name showed the old image.
 - Make a folder's preview image again when its images change, and leave hidden images out of it. A deleted, moved or hidden image could stay in the preview.
 - Show the images in a folder's preview image when the gallery is in S3. It was blank.

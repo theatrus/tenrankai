@@ -76,6 +76,15 @@ describe('galleryManageApi', () => {
       expect(result.success).toBe(true);
       expect(result.message).toBe('Folder deleted');
     });
+
+    it('says why it was refused, without the JSON', async () => {
+      server.use(
+        http.delete('/_admin/api/galleries/:gallery/folders/:path', () =>
+          HttpResponse.json({ error: 'The folder is not empty.' }, { status: 400 })
+        ),
+      );
+      await expect(galleryManageApi.deleteFolder('main', 'x')).rejects.toThrow(/^The folder is not empty\.$/);
+    });
   });
 
   describe('401 redirect', () => {
