@@ -201,6 +201,16 @@ impl Gallery {
         visible
     }
 
+    /// Whether [`Self::export_shown_for`] finds one for people who may see all
+    pub(crate) fn has_export_to_show(&self, raw: &str) -> bool {
+        let links = self.export_links.read().unwrap_or_else(|e| e.into_inner());
+        links.exports.get(raw).is_some_and(|exports| {
+            exports.iter().any(|export| {
+                parent_folder(export) != parent_folder(raw) && !self.hides_faces(export)
+            })
+        })
+    }
+
     /// The export to show in place of the preview in a RAW file, for a user
     /// who may see it. One in the same folder is in the same list already.
     pub(crate) async fn export_shown_for(&self, raw: &str, user: Option<&str>) -> Option<String> {

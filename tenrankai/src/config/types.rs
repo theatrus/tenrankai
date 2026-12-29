@@ -24,6 +24,9 @@ pub struct Config {
     pub image_analysis: Option<crate::image_analyzer::ImageAnalysisConfig>,
     #[serde(default)]
     pub cache_queue: Option<CacheQueueConfig>,
+    /// A program that makes pictures of RAW files
+    #[serde(default)]
+    pub raw_processor: Option<tenrankai_raw::RawProcessorConfig>,
     /// Plate-solving data files (seiza star tiles and object catalog).
     /// When configured, images with RA/Dec sidecar metadata get on-demand
     /// WCS solutions and object overlays.
@@ -261,6 +264,12 @@ pub struct GallerySystemConfig {
     /// preview inside it. The result only comes close to what Lightroom shows.
     #[serde(default)]
     pub apply_raw_edits: bool,
+    /// Let the RAW processor of the server make the pictures of edited RAW
+    /// files, for these cameras or for all
+    #[serde(default)]
+    pub raw_processor: bool,
+    #[serde(default)]
+    pub raw_processor_cameras: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

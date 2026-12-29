@@ -46,6 +46,7 @@ COPY tenrankai-email/Cargo.toml ./tenrankai-email/
 COPY tenrankai-faces/Cargo.toml ./tenrankai-faces/
 COPY tenrankai-image/Cargo.toml ./tenrankai-image/
 COPY tenrankai-metadata/Cargo.toml ./tenrankai-metadata/
+COPY tenrankai-raw/Cargo.toml ./tenrankai-raw/
 COPY tenrankai-storage/Cargo.toml ./tenrankai-storage/
 COPY tenrankai-tagger/Cargo.toml ./tenrankai-tagger/
 COPY tenrankai-users/Cargo.toml ./tenrankai-users/
@@ -60,6 +61,7 @@ COPY tenrankai-faces/src ./tenrankai-faces/src
 COPY tenrankai-faces/model ./tenrankai-faces/model
 COPY tenrankai-image/src ./tenrankai-image/src
 COPY tenrankai-metadata/src ./tenrankai-metadata/src
+COPY tenrankai-raw/src ./tenrankai-raw/src
 COPY tenrankai-storage/src ./tenrankai-storage/src
 COPY tenrankai-tagger/src ./tenrankai-tagger/src
 COPY tenrankai-users/src ./tenrankai-users/src

@@ -394,6 +394,10 @@ pub struct SiteGalleryInfo {
     pub edited_view: bool,
     pub link_exports: bool,
     pub apply_raw_edits: bool,
+    pub raw_processor: bool,
+    pub raw_processor_cameras: Vec<String>,
+    /// Whether the server has one
+    pub has_raw_processor: bool,
     pub video: Option<tenrankai_video::VideoSettings>,
     pub name: String,
     pub url_prefix: String,
@@ -433,6 +437,10 @@ pub struct CreateGalleryRequest {
     pub link_exports: Option<bool>,
     #[serde(default)]
     pub apply_raw_edits: Option<bool>,
+    #[serde(default)]
+    pub raw_processor: Option<bool>,
+    #[serde(default)]
+    pub raw_processor_cameras: Option<Vec<String>>,
     #[serde(default)]
     pub video: Option<tenrankai_video::VideoSettings>,
     #[serde(default)]
@@ -650,6 +658,8 @@ pub struct FolderPermissionsResponse {
     pub link_exports: Option<bool>,
     #[serde(default)]
     pub apply_raw_edits: Option<bool>,
+    #[serde(default)]
+    pub raw_processor: Option<bool>,
     pub hidden: bool,
     #[serde(default)]
     pub hidden_images: Vec<String>,
@@ -680,6 +690,8 @@ pub struct UpdateFolderPermissionsRequest {
     pub link_exports: Option<Option<bool>>,
     #[serde(default, deserialize_with = "present_or_null")]
     pub apply_raw_edits: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "present_or_null")]
+    pub raw_processor: Option<Option<bool>>,
     pub hidden: bool,
     /// Left out: they stay as they are
     #[serde(default)]

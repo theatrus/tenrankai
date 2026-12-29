@@ -325,6 +325,8 @@ impl ConfigStorageLoader {
             edited_view: stored.edited_view,
             link_exports: stored.link_exports,
             apply_raw_edits: stored.apply_raw_edits,
+            raw_processor: stored.raw_processor,
+            raw_processor_cameras: stored.raw_processor_cameras,
         })
     }
 

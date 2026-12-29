@@ -488,6 +488,8 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
       edited_view: gallerySettings.edited_view ?? false,
       link_exports: gallerySettings.link_exports ?? false,
       apply_raw_edits: gallerySettings.apply_raw_edits ?? false,
+      raw_processor: gallerySettings.raw_processor ?? false,
+      raw_processor_cameras: (gallerySettings.raw_processor_cameras ?? []).map((camera) => camera.trim()).filter(Boolean),
       hide_faces: gallerySettings.hide_faces ?? null,
       search: gallerySettings.search ?? false,
       enable_video: !!gallerySettings.video,
@@ -837,6 +839,33 @@ function GalleryDetail({ name, initialFolderPath, hostedMode }: { name: string; 
               Applies the settings in the XMP file of a RAW file to the preview inside it. The colors only come close to those in Lightroom. An edited version, if there is one, is shown instead.
             </small>
           </div>
+
+          {(gallerySettings.has_raw_processor || gallerySettings.raw_processor) && (
+            <div className="form-group" style={{ marginTop: '1rem' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={gallerySettings.raw_processor ?? false}
+                  onChange={(e) => updateGallerySettings({ raw_processor: e.target.checked })}
+                />
+                <strong>Use the server&apos;s RAW processor</strong>
+              </label>
+              <small style={{ color: 'var(--color-text-muted)', display: 'block', marginTop: '0.25rem' }}>
+                Makes pictures of edited RAW files in the background, one at a time. Until a picture is ready, the preview inside the file is shown.
+              </small>
+              {gallerySettings.raw_processor && (
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ marginTop: '0.5rem' }}
+                  aria-label="Only for these cameras"
+                  placeholder="Only for these cameras, such as ILCE-7CR, Canon EOS 5D"
+                  value={(gallerySettings.raw_processor_cameras ?? []).join(',')}
+                  onChange={(e) => updateGallerySettings({ raw_processor_cameras: e.target.value ? e.target.value.split(',') : [] })}
+                />
+              )}
+            </div>
+          )}
 
           <div className="form-group" style={{ marginTop: '1rem' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
@@ -1504,6 +1533,7 @@ function FolderPermissionsModal({
   const [editedView, setEditedView] = useState<boolean | null>(null);
   const [linkExports, setLinkExports] = useState<boolean | null>(null);
   const [applyRawEdits, setApplyRawEdits] = useState<boolean | null>(null);
+  const [rawProcessor, setRawProcessor] = useState<boolean | null>(null);
   const [sortOrder, setSortOrder] = useState<string | undefined>(undefined);
   const [sortDirection, setSortDirection] = useState<string | undefined>(undefined);
   const [customOrder, setCustomOrder] = useState<string[]>([]);
@@ -1549,6 +1579,7 @@ function FolderPermissionsModal({
         setEditedView(data.edited_view ?? null);
         setLinkExports(data.link_exports ?? null);
         setApplyRawEdits(data.apply_raw_edits ?? null);
+        setRawProcessor(data.raw_processor ?? null);
         setSortOrder(data.sort_order);
         setSortDirection(data.sort_direction);
         setCustomOrder(data.custom_order || []);
@@ -1575,6 +1606,7 @@ function FolderPermissionsModal({
         edited_view: editedView,
         link_exports: linkExports,
         apply_raw_edits: applyRawEdits,
+        raw_processor: rawProcessor,
         sort_order: sortOrder,
         sort_direction: sortDirection,
         custom_order: sortOrder === 'custom' ? customOrder : undefined,
@@ -1846,6 +1878,23 @@ function FolderPermissionsModal({
               </select>
               <small style={{ color: 'var(--color-text-muted)' }}>
                 This goes for the folders below it too.
+              </small>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="folder-raw-processor">The server's RAW processor</label>
+              <select
+                id="folder-raw-processor"
+                className="form-input"
+                value={rawProcessor === null ? '' : String(rawProcessor)}
+                onChange={(e) => setRawProcessor(e.target.value === '' ? null : e.target.value === 'true')}
+              >
+                <option value="">Inherit from the folder above or the gallery</option>
+                <option value="true">Use for edited RAW files</option>
+                <option value="false">Don't use</option>
+              </select>
+              <small style={{ color: 'var(--color-text-muted)' }}>
+                This goes for the folders below it too. It does nothing if the server has no RAW processor.
               </small>
             </div>
 

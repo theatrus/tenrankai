@@ -31,7 +31,7 @@ export function ExportLinks({ image, galleryUrl }: ExportLinksProps) {
         </p>
       )}
       {image.approximate_edits && (
-        <p>This is the camera&rsquo;s preview with the edits from Lightroom applied. Colors are approximate.</p>
+        <p>The server applied the edits from Lightroom here. Colors are approximate.</p>
       )}
       {image.original && <p>Original in {link(image.original)}</p>}
     </div>

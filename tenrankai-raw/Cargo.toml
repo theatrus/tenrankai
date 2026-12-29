@@ -1,0 +1,19 @@
+[package]
+name = "tenrankai-raw"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Previews of RAW files: the one inside, with Lightroom settings, or from a RAW processor"
+
+[dependencies]
+image.workspace = true
+memchr.workspace = true
+moxcms = "0.8"
+quick-xml.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+tenrankai-image.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }

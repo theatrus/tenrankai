@@ -1,10 +1,10 @@
 //! Tells images that someone worked on from those straight out of a camera.
 
+use crate::{CameraRawEdits, Crop};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use tenrankai_image::camera_raw::{CameraRawEdits, Crop};
 
 /// How the software field of an image starts when one of these saved it.
 /// Cameras and phones write their firmware there.
@@ -40,13 +40,13 @@ const EDITORS: &[&str] = &[
     "vsco",
 ];
 
-pub(super) fn is_editor(software: &str) -> bool {
+pub fn is_editor(software: &str) -> bool {
     let software = software.trim().to_lowercase();
     EDITORS.iter().any(|editor| software.starts_with(editor))
 }
 
 /// The first XMP packet in an image file
-pub(super) fn embedded_xmp(data: &[u8]) -> Option<Cow<'_, str>> {
+pub fn embedded_xmp(data: &[u8]) -> Option<Cow<'_, str>> {
     const END: &[u8] = b"</x:xmpmeta>";
     let start = memchr::memmem::find(data, b"<x:xmpmeta")?;
     let length = memchr::memmem::find(&data[start..], END)?;
@@ -192,7 +192,7 @@ fn any_setting(xmp: &str, mut visit: impl FnMut(&str, &str) -> bool) -> bool {
 
 /// Whether the XMP has Camera Raw settings that change the image. Lightroom
 /// also writes them for images that nobody has touched.
-pub(super) fn has_changes(xmp: &str) -> bool {
+pub fn has_changes(xmp: &str) -> bool {
     any_setting(xmp, |name, value| {
         is_local(name)
             || name
@@ -203,59 +203,98 @@ pub(super) fn has_changes(xmp: &str) -> bool {
 
 /// The Camera Raw settings that can be applied to a preview. None if there
 /// are none. `orientation` is the one from the camera.
-pub(super) fn applicable_edits(xmp: &str, orientation: u8) -> Option<CameraRawEdits> {
-    let mut settings = HashMap::new();
-    any_setting(xmp, |name, value| {
-        settings.insert(name.to_string(), value.trim().to_string());
-        false
-    });
-    let number = |name: &str| -> Option<f32> {
-        let value: f32 = settings.get(&format!("crs:{name}"))?.parse().ok()?;
+pub fn applicable_edits(xmp: &str, orientation: u8) -> Option<CameraRawEdits> {
+    let mut edits = Settings::read(xmp).edits();
+    edits.orientation = edits.orientation.filter(|value| *value != orientation);
+    (!edits.is_empty()).then_some(edits)
+}
+
+fn slider(value: f32) -> f32 {
+    (value / 100.0).clamp(-1.0, 1.0)
+}
+
+/// The settings at the top of an XMP file, with their prefix
+pub struct Settings(HashMap<String, String>);
+
+impl Settings {
+    pub fn read(xmp: &str) -> Self {
+        let mut settings = HashMap::new();
+        any_setting(xmp, |name, value| {
+            settings.insert(name.to_string(), value.trim().to_string());
+            false
+        });
+        Self(settings)
+    }
+
+    fn number(&self, name: &str) -> Option<f32> {
+        let value: f32 = self.0.get(&format!("crs:{name}"))?.parse().ok()?;
         value.is_finite().then_some(value)
-    };
-    let or_zero = |name: &str| number(name).unwrap_or(0.0);
-    let is_true = |name: &str| {
-        settings
+    }
+
+    fn is_true(&self, name: &str) -> bool {
+        self.0
             .get(&format!("crs:{name}"))
             .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-    };
-    let slider = |value: f32| (value / 100.0).clamp(-1.0, 1.0);
-    let mut edits = CameraRawEdits {
-        exposure: or_zero("Exposure2012"),
-        contrast: slider(or_zero("Contrast2012")),
-        highlights: slider(or_zero("Highlights2012")),
-        shadows: slider(or_zero("Shadows2012")),
-        whites: slider(or_zero("Whites2012")),
-        blacks: slider(or_zero("Blacks2012")),
-        vibrance: slider(or_zero("Vibrance")),
-        saturation: slider(or_zero("Saturation")),
-        grayscale: is_true("ConvertToGrayscale"),
-        ..Default::default()
-    };
-    // The sliders from before 2012, with their defaults
-    let is_old = number("ProcessVersion").is_none_or(|version| version < 6.5);
-    if is_old && !settings.contains_key("crs:Exposure2012") {
-        edits.exposure = or_zero("Exposure");
-        edits.contrast = slider(number("Contrast").unwrap_or(25.0) - 25.0);
-        edits.shadows = slider(or_zero("FillLight"));
-        edits.blacks = slider(5.0 - number("Shadows").unwrap_or(5.0));
-        edits.brightness = slider(number("Brightness").unwrap_or(50.0) - 50.0);
     }
-    edits.exposure = edits.exposure.clamp(-5.0, 5.0);
-    if is_true("HasCrop") {
-        edits.crop = Some(Crop {
-            left: or_zero("CropLeft"),
-            top: or_zero("CropTop"),
-            right: number("CropRight").unwrap_or(1.0),
-            bottom: number("CropBottom").unwrap_or(1.0),
-            angle: or_zero("CropAngle"),
-        });
+
+    /// In kelvin. Files that aren't RAW have other names for relative values.
+    pub fn temperature(&self) -> Option<f32> {
+        self.number("Temperature")
+            .or_else(|| self.number("ColorTemperature"))
+            .filter(|kelvin| *kelvin >= 1000.0)
     }
-    edits.orientation = settings
-        .get("tiff:Orientation")
-        .and_then(|value| value.parse().ok())
-        .filter(|value| (1..=8).contains(value) && *value != orientation);
-    (!edits.is_empty()).then_some(edits)
+
+    pub fn tint(&self) -> f32 {
+        self.number("Tint").unwrap_or(0.0)
+    }
+
+    pub fn is_as_shot(&self) -> bool {
+        self.0
+            .get("crs:WhiteBalance")
+            .is_none_or(|value| value == "As Shot")
+    }
+
+    pub fn edits(&self) -> CameraRawEdits {
+        let number = |name: &str| self.number(name);
+        let or_zero = |name: &str| self.number(name).unwrap_or(0.0);
+        let mut edits = CameraRawEdits {
+            exposure: or_zero("Exposure2012"),
+            contrast: slider(or_zero("Contrast2012")),
+            highlights: slider(or_zero("Highlights2012")),
+            shadows: slider(or_zero("Shadows2012")),
+            whites: slider(or_zero("Whites2012")),
+            blacks: slider(or_zero("Blacks2012")),
+            vibrance: slider(or_zero("Vibrance")),
+            saturation: slider(or_zero("Saturation")),
+            grayscale: self.is_true("ConvertToGrayscale"),
+            ..Default::default()
+        };
+        // The sliders from before 2012, with their defaults
+        let is_old = number("ProcessVersion").is_none_or(|version| version < 6.5);
+        if is_old && !self.0.contains_key("crs:Exposure2012") {
+            edits.exposure = or_zero("Exposure");
+            edits.contrast = slider(number("Contrast").unwrap_or(25.0) - 25.0);
+            edits.shadows = slider(or_zero("FillLight"));
+            edits.blacks = slider(5.0 - number("Shadows").unwrap_or(5.0));
+            edits.brightness = slider(number("Brightness").unwrap_or(50.0) - 50.0);
+        }
+        edits.exposure = edits.exposure.clamp(-5.0, 5.0);
+        if self.is_true("HasCrop") {
+            edits.crop = Some(Crop {
+                left: or_zero("CropLeft"),
+                top: or_zero("CropTop"),
+                right: number("CropRight").unwrap_or(1.0),
+                bottom: number("CropBottom").unwrap_or(1.0),
+                angle: or_zero("CropAngle"),
+            });
+        }
+        edits.orientation = self
+            .0
+            .get("tiff:Orientation")
+            .and_then(|value| value.parse().ok())
+            .filter(|value| (1..=8).contains(value));
+        edits
+    }
 }
 
 #[cfg(test)]

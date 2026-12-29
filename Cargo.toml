@@ -7,6 +7,7 @@ members = [
     "tenrankai-faces",
     "tenrankai-image",
     "tenrankai-metadata",
+    "tenrankai-raw",
     "tenrankai-storage",
     "tenrankai-tagger",
     "tenrankai-users",
@@ -126,6 +127,7 @@ tenrankai-tagger = { path = "tenrankai-tagger" }
 tenrankai-image = { path = "tenrankai-image" }
 tenrankai-metadata = { path = "tenrankai-metadata" }
 seiza = "0.73"
+tenrankai-raw = { path = "tenrankai-raw" }
 tenrankai-storage = { path = "tenrankai-storage" }
 tenrankai-users = { path = "tenrankai-users" }
 tenrankai-video = { path = "tenrankai-video" }

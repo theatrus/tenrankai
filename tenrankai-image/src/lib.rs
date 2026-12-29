@@ -1,7 +1,6 @@
 #![allow(clippy::let_and_return)]
 
 pub mod animation;
-pub mod camera_raw;
 pub mod error;
 pub mod formats;
 pub mod icc;

@@ -34,6 +34,7 @@ tenrankai-email.workspace = true
 tenrankai-image.workspace = true
 tenrankai-metadata.workspace = true
 seiza.workspace = true
+tenrankai-raw.workspace = true
 tenrankai-storage.workspace = true
 tenrankai-users.workspace = true
 tenrankai-faces.workspace = true

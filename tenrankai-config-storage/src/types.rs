@@ -452,6 +452,13 @@ pub struct StoredGalleryConfig {
     /// Apply the Camera Raw settings of a RAW file to the preview inside it
     #[serde(default)]
     pub apply_raw_edits: bool,
+
+    /// Let the RAW processor of the server make the pictures of edited RAW
+    /// files, for these cameras or for all
+    #[serde(default)]
+    pub raw_processor: bool,
+    #[serde(default)]
+    pub raw_processor_cameras: Vec<String>,
 }
 
 /// Image size configuration

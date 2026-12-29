@@ -173,6 +173,7 @@ impl Gallery {
         }
 
         self.collect_raw_edits().await;
+        self.load_raw_renders().await;
 
         // Load folder metadata cache from storage
         if let Err(e) = self.folder_cache.load(&self.cache_storage).await {

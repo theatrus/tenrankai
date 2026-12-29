@@ -6,7 +6,7 @@
 //! never the original.
 
 use super::core::parent_folder;
-use super::types::RawEdits;
+use super::raw_render::RawPicture;
 use super::{Gallery, GalleryError, grouping};
 use crate::gallery::image_processing::{LoadedImage, OutputFormat};
 use crate::metadata_storage::{FaceBox, FaceCheck, MetadataStorage};
@@ -19,7 +19,6 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tenrankai_faces::{DETECTOR_VERSION, FaceDetector, HideFaces, Region};
-use tenrankai_image::camera_raw::RENDER_VERSION;
 use tokio::runtime::Handle;
 use tracing::{debug, warn};
 
@@ -80,7 +79,7 @@ pub(crate) struct ImageLoader {
     cache: DynStorage,
     metadata: Arc<dyn MetadataStorage>,
     hide_faces: Option<HideFaces>,
-    raw_edits: Option<RawEdits>,
+    raw_picture: Option<RawPicture>,
     revision: String,
 }
 
@@ -94,10 +93,8 @@ impl ImageLoader {
         handle: &Handle,
     ) -> Result<(LoadedImage, ChecksUsed), GalleryError> {
         let Some(settings) = &self.hide_faces else {
-            let image = match &self.raw_edits {
-                Some(edits) => {
-                    super::raw_preview::load_edited(&self.source, path, &edits.settings, handle)?
-                }
+            let image = match &self.raw_picture {
+                Some(picture) => picture.load(&self.source, &self.cache, path, handle)?,
                 None => LoadedImage::load_from_storage(&self.source, path, handle)?,
             };
             return Ok((image, ChecksUsed(Vec::new())));
@@ -235,12 +232,10 @@ fn faces_revision(settings: Option<&HideFaces>) -> String {
     })
 }
 
-fn image_revision(hide_faces: Option<&HideFaces>, raw_edits: Option<&RawEdits>) -> String {
+fn image_revision(hide_faces: Option<&HideFaces>, raw_picture: Option<&RawPicture>) -> String {
     let mut revision = faces_revision(hide_faces);
-    if let Some(edits) = raw_edits {
-        let settings = format!("{RENDER_VERSION} {:?}", edits.settings);
-        revision.push_str("_edits_");
-        revision.push_str(&file_hash(settings.as_bytes()));
+    if let Some(picture) = raw_picture {
+        revision.push_str(&picture.revision());
     }
     revision
 }
@@ -272,14 +267,14 @@ impl Gallery {
 
     pub(crate) fn image_loader(&self, path: &str) -> ImageLoader {
         let hide_faces = self.hide_faces_of(path);
-        let raw_edits = self.raw_edits_of(path);
+        let raw_picture = self.raw_picture_of(path);
         ImageLoader {
             source: self.source_storage.clone(),
             cache: self.cache_storage.clone(),
             metadata: self.user_metadata_storage.clone(),
-            revision: image_revision(hide_faces.as_ref(), raw_edits.as_ref()),
+            revision: image_revision(hide_faces.as_ref(), raw_picture.as_ref()),
             hide_faces,
-            raw_edits,
+            raw_picture,
         }
     }
 
@@ -305,7 +300,7 @@ impl Gallery {
     pub(crate) fn image_revision_of(&self, path: &str) -> String {
         image_revision(
             self.hide_faces_of(path).as_ref(),
-            self.raw_edits_of(path).as_ref(),
+            self.raw_picture_of(path).as_ref(),
         )
     }
 

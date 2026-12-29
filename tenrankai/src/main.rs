@@ -12,7 +12,7 @@ use tenrankai::{
     commands,
     config::{ConfigStorageLoader, MultiSiteConfig},
     create_app_with_site_manager,
-    gallery::{Gallery, image_processing::MemoryBudget},
+    gallery::{Gallery, image_processing::MemoryBudget, raw_render::RawProcessor},
     image_analyzer::ImageAnalyzer,
     openai, posts,
     site::{SiteBuilder, SiteManager},
@@ -403,6 +403,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Config::default()
     };
+
+    RawProcessor::set_shared(config.raw_processor.as_ref())?;
 
     // Override config log level with CLI arg (CLI takes precedence)
     config.app.log_level = cli.log_level;

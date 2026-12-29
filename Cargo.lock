@@ -6227,6 +6227,7 @@ dependencies = [
  "tenrankai-faces",
  "tenrankai-image",
  "tenrankai-metadata",
+ "tenrankai-raw",
  "tenrankai-storage",
  "tenrankai-tagger",
  "tenrankai-users",
@@ -6319,7 +6320,6 @@ dependencies = [
  "quick-xml 0.43.0",
  "rgb",
  "roxmltree",
- "serde",
  "tempfile",
  "thiserror 2.0.24",
  "tracing",
@@ -6346,6 +6346,22 @@ dependencies = [
  "toml_edit",
  "unicode-normalization",
  "uuid",
+]
+
+[[package]]
+name = "tenrankai-raw"
+version = "0.2.1"
+dependencies = [
+ "image",
+ "memchr",
+ "moxcms",
+ "quick-xml 0.43.0",
+ "serde",
+ "tempfile",
+ "tenrankai-image",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

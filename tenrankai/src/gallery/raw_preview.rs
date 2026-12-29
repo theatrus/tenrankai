@@ -9,10 +9,8 @@ use bytes::{Bytes, BytesMut};
 use image::metadata::Orientation;
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
-use tenrankai_image::camera_raw::CameraRawEdits;
-use tenrankai_image::formats::raw::{
-    RawCamera, RawPreview, exif_offset, find_preview, find_preview_in,
-};
+use tenrankai_raw::CameraRawEdits;
+use tenrankai_raw::preview::{RawCamera, RawPreview, exif_offset, find_preview, find_preview_in};
 use tokio::runtime::Handle;
 
 /// Enough for the EXIF data
@@ -54,7 +52,7 @@ fn decode(preview: &RawPreview, jpeg: &[u8], path: &str) -> Result<LoadedImage, 
 fn finish(preview: &RawPreview, mut image: LoadedImage) -> Result<LoadedImage, GalleryError> {
     image.jpeg_gain_map = None;
     if image.icc_profile.is_none() && preview.adobe_rgb {
-        image.icc_profile = tenrankai_image::formats::raw::adobe_rgb_profile();
+        image.icc_profile = tenrankai_raw::preview::adobe_rgb_profile();
     }
     Ok(image)
 }
@@ -92,22 +90,42 @@ pub(crate) fn load_edited(
 ) -> Result<LoadedImage, GalleryError> {
     let (preview, jpeg) = read_preview(storage, path, handle)?;
     let mut image = finish(&preview, LoadedImage::decode(&jpeg, path)?)?;
-    let orientation = preview.full_orientation(&jpeg);
-    if preview.missing_orientation(&jpeg) == Orientation::NoTransforms {
-        // The decoder has turned it, but the crop is for the image before that
-        image.image.apply_orientation(inverse(orientation));
-    }
-    let mut rgb = image.image.into_rgb8();
-    if let Some(icc) = image.icc_profile.take()
-        && let Some(converted) = tenrankai_image::icc::to_srgb(&rgb, &icc)
-    {
-        rgb = converted;
-    }
-    image.image = edits.apply(rgb.into());
     image
         .image
-        .apply_orientation(edited_orientation(edits, orientation));
+        .apply_orientation(preview.missing_orientation(&jpeg));
+    convert_to_srgb(&mut image);
+    apply_in_camera_frame(&mut image, edits, preview.full_orientation(&jpeg));
     Ok(image)
+}
+
+pub(crate) fn convert_to_srgb(image: &mut LoadedImage) {
+    if let Some(icc) = image.icc_profile.take() {
+        let rgb = image.image.to_rgb8();
+        image.image = tenrankai_image::icc::to_srgb(&rgb, &icc)
+            .unwrap_or(rgb)
+            .into();
+    }
+}
+
+/// Apply edits to an image that is upright as the camera had it. A crop is
+/// for the image before it is turned.
+pub(crate) fn apply_in_camera_frame(
+    image: &mut LoadedImage,
+    edits: &CameraRawEdits,
+    camera: Orientation,
+) {
+    image.image.apply_orientation(inverse(camera));
+    image.image = edits.apply(std::mem::take(&mut image.image));
+    image
+        .image
+        .apply_orientation(edited_orientation(edits, camera));
+}
+
+pub(crate) fn camera_orientation(raw: &[u8]) -> Orientation {
+    find_preview_in(raw).map_or(Orientation::NoTransforms, |preview| {
+        let jpeg = &raw[preview.offset as usize..(preview.offset + preview.length) as usize];
+        preview.full_orientation(jpeg)
+    })
 }
 
 fn edited_orientation(edits: &CameraRawEdits, camera: Orientation) -> Orientation {
@@ -173,7 +191,7 @@ impl RawDetails {
             return None;
         }
         let ((width, height), orientation) = self.stored;
-        let settings = super::edited::applicable_edits(xmp, orientation.to_exif())?;
+        let settings = tenrankai_raw::xmp::applicable_edits(xmp, orientation.to_exif())?;
         let (width, height) = settings.cropped_size(width, height);
         let turned = edited_orientation(&settings, orientation);
         let dimensions = if tenrankai_image::formats::swaps_axes(turned) {
@@ -237,8 +255,7 @@ impl Gallery {
         tokio::task::spawn_blocking(move || details(&storage, &path, &handle)).await?
     }
 
-    /// The Camera Raw settings to apply to this image. Faces are found in the
-    /// preview as it is, so where they are hidden the edits stay out.
+    /// The Camera Raw settings to apply to the preview in this file
     pub(crate) fn raw_edits_of(&self, path: &str) -> Option<RawEdits> {
         if !is_raw(path) || !self.apply_raw_edits_in(parent_folder(path)) || self.hides_faces(path)
         {
@@ -250,8 +267,8 @@ impl Gallery {
 
     /// The size of the image as the gallery shows it
     pub(crate) fn shown_dimensions(&self, path: &str, metadata: &ImageMetadata) -> (u32, u32) {
-        self.raw_edits_of(path)
-            .map_or(metadata.dimensions, |edits| edits.dimensions)
+        self.raw_picture_of(path)
+            .map_or(metadata.dimensions, |picture| picture.dimensions())
     }
 
     pub(crate) fn set_raw_edits(&self, path: &str, new: Option<&RawEdits>) {
