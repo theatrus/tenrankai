@@ -577,7 +577,6 @@ body > footer p {
     transition: transform 0.2s;
     display: block;
     max-width: 100%;
-    content-visibility: auto;
 }
 
 .image-item:hover {

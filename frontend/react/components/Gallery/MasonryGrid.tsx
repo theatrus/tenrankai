@@ -44,6 +44,55 @@ interface DisplayDimensions {
   height: number;
 }
 
+const showWhenNear = new WeakMap<Element, () => void>();
+let nearScreen: IntersectionObserver | undefined;
+
+function onceNearScreen(element: Element, show: () => void) {
+  if (typeof IntersectionObserver === 'undefined') {
+    show();
+    return undefined;
+  }
+  nearScreen ??= new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting) continue;
+      nearScreen?.unobserve(target);
+      showWhenNear.get(target)?.();
+    }
+  }, { rootMargin: '1000px 0px' });
+  showWhenNear.set(element, show);
+  nearScreen.observe(element);
+  return () => nearScreen?.unobserve(element);
+}
+
+interface GridPictureProps {
+  name: string;
+  imageUrl: string;
+  retinaUrl: string;
+  style?: React.CSSProperties;
+}
+
+const GridPicture: React.FC<GridPictureProps> = ({ name, imageUrl, retinaUrl, style }) => {
+  const [isNear, setIsNear] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => ref.current ? onceNearScreen(ref.current, () => setIsNear(true)) : undefined, []);
+
+  return (
+    <div
+      ref={ref}
+      className="gallery-image-container"
+      style={{
+        ...style,
+        backgroundImage: isNear
+          ? `image-set(url("${imageUrl}") 1x, url("${retinaUrl}") 2x)`
+          : undefined,
+      }}
+      role="img"
+      aria-label={name}
+    />
+  );
+};
+
 export const MasonryGrid: React.FC<MasonryGridProps> = ({
   images,
   galleryUrl,
@@ -315,17 +364,7 @@ export const MasonryGrid: React.FC<MasonryGridProps> = ({
             onDragStart={(e) => e.preventDefault()}
             onClick={isManageMode ? (e) => e.preventDefault() : undefined}
           >
-            <div
-              className="gallery-image-container"
-              style={{
-                backgroundImage: `image-set(
-                  url("${imageUrl}") 1x,
-                  url("${retinaUrl}") 2x
-                )`,
-              }}
-              role="img"
-              aria-label={image.name}
-            />
+            <GridPicture name={image.name} imageUrl={imageUrl} retinaUrl={retinaUrl} />
             {renderBadges(image)}
           </a>
           {renderVideoBadge(image)}
@@ -361,24 +400,20 @@ export const MasonryGrid: React.FC<MasonryGridProps> = ({
           onDragStart={(e) => e.preventDefault()}
           onClick={isManageMode ? (e) => e.preventDefault() : undefined}
         >
-          <div
-            className="gallery-image-container"
+          <GridPicture
+            name={image.name}
+            imageUrl={imageUrl}
+            retinaUrl={retinaUrl}
             style={{
               position: 'absolute',
               top: 0,
               left: 0,
               width: '100%',
               height: '100%',
-              backgroundImage: `image-set(
-                url("${imageUrl}") 1x,
-                url("${retinaUrl}") 2x
-              )`,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
               backgroundRepeat: 'no-repeat',
             }}
-            role="img"
-            aria-label={image.name}
           />
           {renderBadges(image)}
         </a>
