@@ -7,7 +7,9 @@ import { server } from '../../mocks/server';
 function renderToolbar(
   galleryPath: string,
   selected = ['photo.jpg'],
-  onRenameSuccess: () => void = vi.fn()
+  onRenameSuccess: () => void = vi.fn(),
+  folders: string[] = [],
+  onFoldersChanged: () => void = vi.fn()
 ) {
   server.use(
     http.get('/_admin/api/sites/:site/galleries/:gallery/folders', () =>
@@ -27,6 +29,8 @@ function renderToolbar(
       galleryName="main"
       galleryPath={galleryPath}
       selectedImages={new Set(selected)}
+      selectedFolders={new Set(folders)}
+      onFoldersChanged={onFoldersChanged}
       onHideSuccess={vi.fn()}
       onDeleteSuccess={vi.fn()}
       onMoveSuccess={onMoveSuccess}
@@ -140,5 +144,73 @@ describe('ManageToolbar rename', () => {
       /^Another image in this folder is called Pier$/
     );
     expect(onRenameSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('ManageToolbar folders', () => {
+  afterEach(cleanup);
+
+  it('only moves and renames folders, and not into themselves', async () => {
+    renderToolbar('', [], vi.fn(), ['trips']);
+    for (const name of ['Copy', 'Hide', 'Unhide', 'Delete']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+    expect(screen.getByRole('button', { name: 'Rename' })).toBeEnabled();
+    const { options } = await openPicker(/^move/i);
+    expect(options.filter((o) => o.disabled).map((o) => o.value)).toEqual([
+      '_root',
+      'trips',
+      'trips/canada',
+    ]);
+  });
+
+  it('asks before more people can see a folder', async () => {
+    const requests: unknown[] = [];
+    server.use(
+      http.post('/_admin/api/galleries/main/folders/:path/move', async ({ request, params }) => {
+        const body = (await request.json()) as { confirmed: boolean };
+        requests.push([params.path, body]);
+        return params.path === 'trips/canada' && !body.confirmed
+          ? HttpResponse.json({ error: 'More people will be able to see it.' }, { status: 428 })
+          : HttpResponse.json({ success: true, new_path: 'x' });
+      })
+    );
+    const onFoldersChanged = vi.fn();
+    renderToolbar('trips', [], vi.fn(), ['trips/canada', 'trips/peru'], onFoldersChanged);
+    const { select } = await openPicker(/^move/i);
+    fireEvent.change(select, { target: { value: 'cars' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Move Here' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'canada has not moved yet. More people will be able to see it.'
+    );
+    expect(onFoldersChanged).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Move Anyway' }));
+    await waitFor(() => expect(onFoldersChanged).toHaveBeenCalled());
+    const target_folder = 'cars';
+    expect(requests).toEqual([
+      ['trips/canada', { target_folder, confirmed: false }],
+      ['trips/peru', { target_folder, confirmed: false }],
+      ['trips/canada', { target_folder, confirmed: true }],
+    ]);
+  });
+
+  it('renames a folder', async () => {
+    let sent: unknown;
+    server.use(
+      http.post('/_admin/api/galleries/main/folders/:path/rename', async ({ request, params }) => {
+        sent = [params.path, await request.json()];
+        return HttpResponse.json({ success: true, new_path: 'trips/Kanada' });
+      })
+    );
+    const onRenameSuccess = vi.fn();
+    renderToolbar('trips', [], onRenameSuccess, ['trips/canada']);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    const input = await screen.findByLabelText('New name');
+    expect(input).toHaveValue('canada');
+    fireEvent.change(input, { target: { value: 'Kanada' } });
+    fireEvent.submit(input);
+    await waitFor(() => expect(onRenameSuccess).toHaveBeenCalled());
+    expect(sent).toEqual(['trips/canada', { new_name: 'Kanada' }]);
   });
 });

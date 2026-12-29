@@ -17,6 +17,7 @@ interface GalleryWithFilterProps {
   hiddenImages: string[];
   isManageMode: boolean;
   selectedImages: Set<string>;
+  selectedFolders?: Set<string>;
   onToggleSelect: (path: string) => void;
   onHideSuccess: (hiddenImages: string[]) => void;
   onDeleteSuccess: (deletedPaths: string[]) => void;
@@ -51,6 +52,7 @@ export const GalleryWithFilter: React.FC<GalleryWithFilterProps> = ({
   hiddenImages,
   isManageMode,
   selectedImages,
+  selectedFolders,
   onToggleSelect,
   onHideSuccess,
   onDeleteSuccess,
@@ -224,6 +226,7 @@ export const GalleryWithFilter: React.FC<GalleryWithFilterProps> = ({
           galleryName={galleryName}
           galleryPath={galleryPath}
           selectedImages={selectedImages}
+          selectedFolders={selectedFolders}
           onHideSuccess={onHideSuccess}
           onDeleteSuccess={onDeleteSuccess}
           onMoveSuccess={onMoveSuccess}

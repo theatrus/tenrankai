@@ -48,6 +48,11 @@ export interface DeleteFolderResponse {
   message: string;
 }
 
+export interface RenameFolderResponse {
+  success: boolean;
+  new_path: string;
+}
+
 export interface UpdateSortOrderRequest {
   sort_order: string;
   sort_direction?: string;
@@ -61,7 +66,7 @@ export interface UpdateSortOrderResponse {
   custom_order: string[];
 }
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(public message: string, public status: number) {
     super(message);
     this.name = 'ApiError';
@@ -90,6 +95,16 @@ async function adminRequest<T>(
   }
 
   return response.json();
+}
+
+/** What the server said, without the JSON around it */
+export function errorText(err: unknown): string {
+  const message = err instanceof Error ? err.message : 'Unknown error';
+  try {
+    return JSON.parse(message).error || message;
+  } catch {
+    return message;
+  }
 }
 
 export const galleryManageApi = {
@@ -145,6 +160,21 @@ export const galleryManageApi = {
     adminRequest<DeleteFolderResponse>(
       'DELETE',
       `/galleries/${encodeURIComponent(galleryName)}/folders/${encodeURIComponent(folderPath || '_root')}`
+    ),
+
+  renameFolder: (galleryName: string, folderPath: string, newName: string) =>
+    adminRequest<RenameFolderResponse>(
+      'POST',
+      `/galleries/${encodeURIComponent(galleryName)}/folders/${encodeURIComponent(folderPath)}/rename`,
+      { new_name: newName }
+    ),
+
+  /** Without `confirmed`, status 428 says what more people would get to see. */
+  moveFolder: (galleryName: string, folderPath: string, targetFolder: string, confirmed = false) =>
+    adminRequest<RenameFolderResponse>(
+      'POST',
+      `/galleries/${encodeURIComponent(galleryName)}/folders/${encodeURIComponent(folderPath)}/move`,
+      { target_folder: targetFolder, confirmed }
     ),
 
   updateSortOrder: (galleryName: string, folderPath: string, data: UpdateSortOrderRequest) =>

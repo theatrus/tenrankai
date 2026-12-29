@@ -32,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add the gallery setting `search`, which adds a search box to the pages of a gallery. It finds images by tag, AI keyword, caption, file name and folder title, and only by what the person may see. In a folder it searches that folder and the ones below it. The results say how many matches there are and in which folders.
 - Search by type with `type:gif`, `type:raw`, `type:video`, `type:animated` and so on, alone or beside other words.
 - Rename an image in a folder's edit mode. Its versions, its RAW file, and its captions, tags and comments get the new name too.
-- Leave out the "Edit" button in folders that only have subfolders, where it did nothing.
+- Move and rename folders in edit mode, alone or together with images. Before a folder moves to where more people could see it, where its faces are no longer covered, or where images show that no owner has checked, it asks.
+- Leave out the "Edit" button in empty folders, where it does nothing. In folders that only have subfolders, it now selects those.
 - Add `[image_tagger]`, which finds keywords for images with a model that runs in the server, instead of OpenAI. No image leaves the server. It tags new images as soon as they are in the gallery.
 - Add `tenrankai tag-server`, which only tags images, for galleries on servers with too little memory for the model. They reach it through the new section `[image_analysis]`, which also works with other servers that speak OpenAI's Responses API.
 - Make a JPEG of RAW, HEIC and AVIF files before the image analysis, which couldn't read them.

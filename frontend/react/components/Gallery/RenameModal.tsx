@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { galleryManageApi } from '../../api/gallery-manage';
+import { errorText, galleryManageApi } from '../../api/gallery-manage';
 import { ImageDetailApiClient } from '../../api/image-detail';
 
 interface RenameModalProps {
   galleryName: string;
   path: string;
+  isFolder?: boolean;
   onSuccess: () => void;
   onClose: () => void;
 }
@@ -19,16 +20,7 @@ function splitName(filename: string, isVideo: boolean): { name: string; extensio
   };
 }
 
-function errorText(err: unknown): string {
-  const message = err instanceof Error ? err.message : 'Unknown error';
-  try {
-    return JSON.parse(message).error || message;
-  } catch {
-    return message;
-  }
-}
-
-export const RenameModal: React.FC<RenameModalProps> = ({ galleryName, path, onSuccess, onClose }) => {
+export const RenameModal: React.FC<RenameModalProps> = ({ galleryName, path, isFolder = false, onSuccess, onClose }) => {
   const [current, setCurrent] = useState<{ name: string; extension: string } | null>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
@@ -36,6 +28,12 @@ export const RenameModal: React.FC<RenameModalProps> = ({ galleryName, path, onS
 
   // The path in the page can be an ID, so ask for the file's own name
   useEffect(() => {
+    if (isFolder) {
+      const folder = path.split('/').pop() || path;
+      setCurrent({ name: folder, extension: '' });
+      setName(folder);
+      return;
+    }
     let closed = false;
     new ImageDetailApiClient()
       .fetchImageDetail(galleryName, path)
@@ -51,7 +49,7 @@ export const RenameModal: React.FC<RenameModalProps> = ({ galleryName, path, onS
     return () => {
       closed = true;
     };
-  }, [galleryName, path]);
+  }, [galleryName, path, isFolder]);
 
   const newName = name.trim();
   const canRename = current !== null && newName !== '' && newName !== current.name && !isRenaming;
@@ -62,7 +60,11 @@ export const RenameModal: React.FC<RenameModalProps> = ({ galleryName, path, onS
     setIsRenaming(true);
     setError('');
     try {
-      await galleryManageApi.renameImage(galleryName, path, newName);
+      if (isFolder) {
+        await galleryManageApi.renameFolder(galleryName, path, newName);
+      } else {
+        await galleryManageApi.renameImage(galleryName, path, newName);
+      }
       onSuccess();
     } catch (err) {
       setError(errorText(err));
@@ -73,7 +75,7 @@ export const RenameModal: React.FC<RenameModalProps> = ({ galleryName, path, onS
   return (
     <div className="modal-overlay" onClick={() => !isRenaming && onClose()}>
       <form className="modal-content" onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
-        <h3>Rename image</h3>
+        <h3>Rename {isFolder ? 'folder' : 'image'}</h3>
         {current && (
           <div className="form-group">
             <label htmlFor="rename-image">New name</label>
@@ -91,7 +93,14 @@ export const RenameModal: React.FC<RenameModalProps> = ({ galleryName, path, onS
           </div>
         )}
         {!current && !error && <p>Loading...</p>}
-        <p>Links to the image under its old name will stop working.</p>
+        {isFolder ? (
+          <p>
+            This changes the address of the folder and everything in it, so old links will stop working.
+            A title that the folder has stays the same.
+          </p>
+        ) : (
+          <p>Links to the image under its old name will stop working.</p>
+        )}
         {error && <p className="warning-text" role="alert">{error}</p>}
         <div className="modal-actions">
           <button type="submit" className="btn btn-primary" disabled={!canRename}>

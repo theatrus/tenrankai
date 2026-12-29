@@ -17,6 +17,7 @@ use crate::gallery::{FolderConfig, SortDirection, SortOrder};
 use crate::permissions::types::RolePermissions;
 use crate::site::ResolvedState;
 use crate::storage::{DynStorage, StorageError};
+use futures::StreamExt;
 use std::collections::BTreeSet;
 
 // ============================================================================
@@ -3395,22 +3396,40 @@ fn is_folder_file(path: &str) -> bool {
     path_utils::filename(path) == "_folder.md"
 }
 
-/// Delete files in the given order, with the `_folder.md` files at the end.
+/// How many files of a folder to copy or delete at once
+const PARALLEL_FILES: usize = 16;
+
+/// Delete a file, or return its path
+async fn delete_or_name<'a>(storage: &DynStorage, path: &'a str) -> Option<&'a str> {
+    let e = storage.delete(path).await.err()?;
+    tracing::warn!("Failed to delete {} from a folder: {}", path, e);
+    Some(path)
+}
+
+/// Delete files, with the `_folder.md` files at the end, in the given order.
 /// Those stay if anything else does, because they say who may see it. Returns
 /// the files that could not be deleted.
 async fn delete_folder_contents<'a>(
     storage: &DynStorage,
     paths: impl Iterator<Item = &'a str>,
 ) -> Vec<&'a str> {
-    let mut not_deleted = Vec::new();
-    for path in paths {
-        if is_folder_file(path) && !not_deleted.is_empty() {
+    let (folder_files, files): (Vec<_>, Vec<_>) = paths.partition(|path| is_folder_file(path));
+    let mut deletions = Vec::new();
+    for path in files {
+        deletions.push(delete_or_name(storage, path));
+    }
+    let mut not_deleted: Vec<_> = futures::stream::iter(deletions)
+        .buffered(PARALLEL_FILES)
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
+    for path in folder_files {
+        if !not_deleted.is_empty() {
             break;
         }
-        if let Err(e) = storage.delete(path).await {
-            tracing::warn!("Failed to delete {} for a folder rename: {}", path, e);
-            not_deleted.push(path);
-        }
+        not_deleted.extend(delete_or_name(storage, path).await);
     }
     not_deleted
 }
@@ -3436,13 +3455,6 @@ pub async fn rename_gallery_folder(
     {
         return Err(AdminError::NotFound(format!("Site not found: {}", site)));
     }
-
-    // Get gallery
-    let gallery_obj = app_state
-        .galleries()
-        .get(&gallery)
-        .ok_or_else(|| AdminError::NotFound(format!("Gallery not found: {}", gallery)))?
-        .clone();
 
     // Decode folder path
     let folder_path = urlencoding::decode(&folder_path)
@@ -3477,8 +3489,6 @@ pub async fn rename_gallery_folder(
         ));
     }
 
-    let storage = gallery_obj.source_storage();
-
     // Calculate new path
     let new_path = if let Some(parent) = path_utils::parent(&folder_path) {
         format!("{}/{}", parent, new_name)
@@ -3486,18 +3496,34 @@ pub async fn rename_gallery_folder(
         new_name.to_string()
     };
 
-    let failed = |e: StorageError| AdminError::Internal(format!("Failed to rename folder: {}", e));
+    relocate_folder(&app_state, &site, &gallery, &folder_path, new_path).await
+}
+
+/// Give a folder another path, with everything in it
+async fn relocate_folder(
+    app_state: &crate::AppState,
+    site: &str,
+    gallery: &str,
+    folder_path: &str,
+    new_path: String,
+) -> Result<Json<RenameFolderResponse>, AdminError> {
+    let gallery_obj = app_state
+        .galleries()
+        .get(gallery)
+        .ok_or_else(|| AdminError::NotFound(format!("Gallery not found: {}", gallery)))?;
+    let storage = gallery_obj.source_storage();
+    let failed = |e: StorageError| AdminError::Internal(format!("Failed to move folder: {}", e));
     let list = async |folder: &str| match storage.list_recursive(folder).await {
         Err(StorageError::NotFound(_)) => Ok(Vec::new()),
         result => result.map_err(failed),
     };
     if !list(&new_path).await?.is_empty() {
         return Err(AdminError::BadRequest(format!(
-            "A folder named '{}' already exists",
-            new_name
+            "A folder named '{}' already exists there",
+            path_utils::filename(&new_path)
         )));
     }
-    let entries = list(&folder_path).await?;
+    let entries = list(folder_path).await?;
     if entries.is_empty() {
         return Err(AdminError::NotFound(format!(
             "No files in folder: {}",
@@ -3527,14 +3553,31 @@ pub async fn rename_gallery_folder(
         })
         .collect();
     // These say who may see a folder. Copy them first and delete them last, so
-    // that a rename that stops halfway doesn't open a private folder.
+    // that a move that stops halfway doesn't open a private folder.
     files.sort_by_key(|(old, _)| !is_folder_file(old));
 
     // Delete nothing until everything is in the new folder
-    for (index, (old, new)) in files.iter().enumerate() {
-        if let Err(e) = storage.copy(old, new).await {
-            let copied = files[..index].iter().map(|(_, new)| new.as_str());
-            delete_folder_contents(storage, copied.rev()).await;
+    let (folder_files, other_files) =
+        files.split_at(files.partition_point(|(old, _)| is_folder_file(old)));
+    let mut copied = Vec::new();
+    for (files, parallel) in [(folder_files, 1), (other_files, PARALLEL_FILES)] {
+        let mut copies = Vec::new();
+        for (old, new) in files {
+            copies.push(storage.copy(old, new));
+        }
+        let results: Vec<_> = futures::stream::iter(copies)
+            .buffered(parallel)
+            .collect()
+            .await;
+        let mut error = None;
+        for ((_, new), result) in files.iter().zip(results) {
+            match result {
+                Ok(_) => copied.push(new.as_str()),
+                Err(e) => error = Some(e),
+            }
+        }
+        if let Some(e) = error {
+            delete_folder_contents(storage, copied.into_iter().rev()).await;
             for folder in &folders_in(&new_path) {
                 let _ = storage.delete_directory(folder).await;
             }
@@ -3543,7 +3586,7 @@ pub async fn rename_gallery_folder(
     }
     let old_files = files.iter().map(|(old, _)| old.as_str());
     let not_deleted = delete_folder_contents(storage, old_files.rev()).await;
-    for folder in &folders_in(&folder_path) {
+    for folder in &folders_in(folder_path) {
         let _ = storage.delete_directory(folder).await;
         gallery_obj.remove_folder_preview(folder).await;
     }
@@ -3554,10 +3597,10 @@ pub async fn rename_gallery_folder(
         }
         if let Some(cache_queue) = app_state.cache_queue() {
             let _ = cache_queue
-                .submit_cleanup(CacheCleanupRequest::new(&site, &gallery, old))
+                .submit_cleanup(CacheCleanupRequest::new(site, gallery, old))
                 .await;
             let _ = cache_queue
-                .submit(CacheGenerationRequest::new(&site, &gallery, new))
+                .submit(CacheGenerationRequest::new(site, gallery, new))
                 .await;
         } else {
             gallery_obj.remove_image_cache(old).await;
@@ -3581,6 +3624,67 @@ pub async fn rename_gallery_folder(
         success: true,
         new_path,
     }))
+}
+
+/// Move a folder into another one
+pub async fn move_gallery_folder(
+    ResolvedState(app_state): ResolvedState,
+    _admin: RequireAdmin,
+    Path((gallery, folder_path)): Path<(String, String)>,
+    Json(request): Json<MoveFolderRequest>,
+) -> Result<Json<RenameFolderResponse>, AdminError> {
+    let gallery_obj = app_state
+        .galleries()
+        .get(&gallery)
+        .ok_or_else(|| AdminError::NotFound(format!("Gallery not found: {}", gallery)))?;
+    if folder_path == "_root" {
+        return Err(AdminError::BadRequest("Cannot move the root folder".into()));
+    }
+    let target = match request.target_folder.as_str() {
+        "_root" => "",
+        target => target,
+    };
+    for folder in [&folder_path, target] {
+        if gallery_obj.folder_cache.get(folder).await.is_none() {
+            return Err(AdminError::NotFound(format!(
+                "Folder not found: {}",
+                folder
+            )));
+        }
+    }
+    if target == folder_path || target.starts_with(&format!("{folder_path}/")) {
+        return Err(AdminError::BadRequest(
+            "Cannot move a folder into itself".into(),
+        ));
+    }
+    if target == path_utils::parent(&folder_path).unwrap_or_default() {
+        return Err(AdminError::BadRequest(
+            "The folder is already in that folder".into(),
+        ));
+    }
+    let name = path_utils::filename(&folder_path);
+    let new_path = if target.is_empty() {
+        name.to_string()
+    } else {
+        format!("{target}/{name}")
+    };
+    if !request.confirmed {
+        let opened = gallery_obj
+            .opened_by_move(&folder_path, &new_path)
+            .await
+            .map_err(|e| AdminError::Internal(format!("Failed to check permissions: {}", e)))?;
+        if !opened.is_empty() {
+            return Err(AdminError::NeedsConfirmation(opened.join(" ")));
+        }
+    }
+
+    // Finish even if the client is gone
+    tokio::spawn(async move {
+        let site = app_state.site.name.clone();
+        relocate_folder(&app_state, &site, &gallery, &folder_path, new_path).await
+    })
+    .await
+    .map_err(|e| AdminError::Internal(format!("Failed to move folder: {}", e)))?
 }
 
 /// Rename a folder (site-resolved version)

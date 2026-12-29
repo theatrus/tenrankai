@@ -60,10 +60,11 @@
                 </a>
             {% endif %}
 
+            {% assign directories = items | where: "is_directory", true %}
             {% if permissions.can_manage_images %}
                 <div id="new-dropdown-mount" style="display: inline-block;"></div>
-                {% if images.size > 0 %}
-                    <button id="manage-images-btn" class="btn btn-secondary" title="Edit images">
+                {% if images.size > 0 or directories.size > 0 %}
+                    <button id="manage-images-btn" class="btn btn-secondary" title="Edit images and folders">
                         Edit
                     </button>
                 {% endif %}
@@ -75,7 +76,6 @@
                 </a>
             {% endif %}
 
-            {% assign directories = items | where: "is_directory", true %}
             {% if permissions.can_manage_images and gallery_path != '' and images.size == 0 and directories.size == 0 %}
                 <button id="delete-folder-btn" class="btn btn-danger" title="Delete this empty folder"
                         data-gallery-name="{{ gallery_name }}"
@@ -107,7 +107,7 @@
             <div class="gallery-folders">
                 <div class="folder-grid">
                     {% for dir in directories %}
-                        <a href="{{ gallery_url }}/{{ dir.path }}" class="folder-item">
+                        <a href="{{ gallery_url }}/{{ dir.path }}" class="folder-item" data-folder-path="{{ dir.path }}">
                             <div class="folder-preview">
                                 {% if dir.preview_images and dir.preview_images.size > 0 %}
                                     <div class="preview-images">
