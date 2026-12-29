@@ -12,7 +12,7 @@ use crate::cache::queue::{CacheCleanupRequest, CacheGenerationRequest};
 use crate::gallery::grouping::{FileEntry, extract_base_name};
 use crate::gallery::path_utils::{self, SidecarPaths};
 use crate::gallery::raw_render::RawProcessor;
-use crate::gallery::rename::sidecar_paths;
+use crate::gallery::rename::{is_sidecar, sidecar_paths};
 use crate::gallery::{FolderConfig, SortDirection, SortOrder};
 use crate::permissions::types::RolePermissions;
 use crate::site::ResolvedState;
@@ -2905,7 +2905,10 @@ pub async fn delete_gallery_images(
             Ok(()) => {
                 deleted_count += 1;
                 tracing::info!("Deleted image: {} from gallery {}", file_path, gallery);
+                gallery_obj.delete_unused_sidecars(file_path).await;
                 gallery_obj.remove_image_cache(file_path).await;
+                // Else a deleted video is prepared until the next rescan
+                gallery_obj.image_cache.remove(file_path).await;
             }
             Err(e) => {
                 errors.push(format!("Failed to delete {}: {}", file_path, e));
@@ -3260,20 +3263,27 @@ pub async fn delete_gallery_folder(
         .await
         .map_err(|e| AdminError::Internal(format!("Failed to list folder: {}", e)))?;
 
-    // Filter out _folder.md from the count
-    let non_metadata_contents: Vec<_> = contents
+    // What deleted images left behind doesn't count, as nobody can see it
+    let (left_behind, others): (Vec<_>, Vec<_>) = contents
         .iter()
-        .filter(|entry| {
-            let name = path_utils::filename(&entry.path);
-            name != "_folder.md"
-        })
-        .collect();
-
-    if !non_metadata_contents.is_empty() {
+        .filter(|entry| path_utils::filename(&entry.path) != "_folder.md")
+        .partition(|entry| !entry.is_dir && is_sidecar(&entry.path));
+    if !others.is_empty() {
         return Err(AdminError::BadRequest(format!(
-            "Folder is not empty. Contains {} items. Delete all images first.",
-            non_metadata_contents.len()
+            "The folder is not empty. It still contains: {}",
+            others
+                .iter()
+                .map(|entry| path_utils::filename(&entry.path))
+                .collect::<Vec<_>>()
+                .join(", ")
         )));
+    }
+    for entry in left_behind {
+        let path = format!("{}/{}", folder_path, path_utils::filename(&entry.path));
+        storage
+            .delete(&path)
+            .await
+            .map_err(|e| AdminError::Internal(format!("Failed to delete {}: {}", path, e)))?;
     }
 
     // Delete _folder.md if it exists

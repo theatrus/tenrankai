@@ -3,6 +3,7 @@
 
 use super::{
     Gallery, GalleryError,
+    core::parent_folder,
     grouping::{
         FileEntry, canonical_metadata_path, extract_base_name, extract_version_number, get_stem,
         listed_folder,
@@ -90,6 +91,13 @@ pub(crate) fn sidecar_paths(file: &str) -> impl Iterator<Item = String> {
         })
 }
 
+/// Whether a file only has details of an image or video
+pub(crate) fn is_sidecar(file: &str) -> bool {
+    file.rsplit_once('.').is_some_and(|(_, extension)| {
+        ["toml", "xmp", "md"].contains(&extension.to_lowercase().as_str())
+    })
+}
+
 fn in_folder(folder: &str, name: &str) -> String {
     if folder.is_empty() {
         name.to_string()
@@ -120,6 +128,51 @@ fn with_new_version_paths(content: &str, new_paths: &HashMap<&str, &str>) -> Opt
 }
 
 impl Gallery {
+    /// Delete the captions, tags and other details of a file that was deleted.
+    /// They stay while another version of the image is there, or its RAW file.
+    pub(crate) async fn delete_unused_sidecars(&self, path: &str) {
+        let sidecars: BTreeSet<String> = sidecar_paths(path).collect();
+        let folder = listed_folder(parent_folder(path));
+        let name = extract_base_name(file_name(path));
+        for folder in [in_folder(&folder, "__versions"), folder] {
+            let entries = match self.source_storage.list(&folder).await {
+                Ok(entries) => entries,
+                Err(StorageError::NotFound(_)) => continue,
+                Err(e) => {
+                    warn!(
+                        "Failed to list {}, so details of {} stay: {}",
+                        folder, path, e
+                    );
+                    return;
+                }
+            };
+            // The entries are names in the folder
+            let still_used = entries.iter().any(|entry| {
+                !entry.is_dir
+                    && !tenrankai_video::is_video_path(path)
+                    && !tenrankai_video::is_video_path(&entry.path)
+                    && !is_sidecar(&entry.path)
+                    && extract_base_name(&entry.path) == name
+            });
+            if still_used {
+                return;
+            }
+        }
+        // This also forgets the tags
+        for file in [path.to_string(), canonical_metadata_path(path)] {
+            if let Err(e) = self.user_metadata_storage.delete(&file).await {
+                warn!("Failed to delete the details of {}: {}", file, e);
+            }
+        }
+        for sidecar in sidecars {
+            if self.source_storage.exists(&sidecar).await.unwrap_or(false)
+                && let Err(e) = self.source_storage.delete(&sidecar).await
+            {
+                warn!("Failed to delete {}: {}", sidecar, e);
+            }
+        }
+    }
+
     /// Give the image at `path` the name `new_name`, without an extension:
     /// that stays, and so does the number of a version. It copies all files
     /// before it deletes any.

@@ -1700,6 +1700,76 @@ async fn test_all_files_of_a_hidden_image_are_hidden() {
 }
 
 #[tokio::test]
+async fn test_deleted_images_leave_nothing_behind() {
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = create_admin_config_with_users(&temp_dir);
+    let site_dir = temp_dir.path().join("config.d/sites/test");
+    std::fs::create_dir_all(&site_dir).unwrap();
+    std::fs::write(site_dir.join("site.toml"), "").unwrap();
+    config.config_storage = Some(temp_dir.path().join("config.d").display().to_string());
+    let photos = temp_dir.path().join("photos");
+    for image in ["a.jpg", "b.jpg", "b_v2.jpg", "c.jpg", "e.jpg"] {
+        create_tagged_images(&photos, &[(&format!("trip/{image}"), "")]);
+    }
+    let sidecars = ["a.jpg.md", "a.xmp", "b.jpg.md", "c.xmp", "e.md"];
+    for file in sidecars
+        .iter()
+        .chain(&["c.cr2", "clip.mp4", "clip.mp4.toml"])
+    {
+        std::fs::write(photos.join("trip").join(file), "").unwrap();
+    }
+    // From an image that was deleted before
+    std::fs::write(photos.join("trip/old.toml"), "").unwrap();
+    std::fs::remove_file(photos.join("trip/b_v2.toml")).unwrap();
+    let server = TestServer::new(create_app(config, None).await);
+    let delete = async |files: &[&str]| {
+        let paths: Vec<_> = files.iter().map(|file| format!("trip/{file}")).collect();
+        let response = server
+            .delete("/_admin/api/galleries/main/images")
+            .add_header(header::COOKIE, admin_cookie())
+            .json(&serde_json::json!({"paths": paths}))
+            .await;
+        assert_eq!(response.json::<serde_json::Value>()["success"], true);
+        files_in(&photos.join("trip"))
+    };
+    let delete_folder = async || {
+        let response = server
+            .delete("/_admin/api/galleries/main/folders/trip")
+            .add_header(header::COOKIE, admin_cookie())
+            .await;
+        (response.status_code().as_u16(), response.text())
+    };
+
+    // The other version of b and the RAW file of c still need the details
+    let left = delete(&["a.jpg", "b_v2.jpg", "c.jpg", "clip.mp4"]).await;
+    let expected = [
+        "b.jpg", "b.jpg.md", "b.toml", "c.cr2", "c.toml", "c.xmp", "e.jpg", "e.md", "e.toml",
+        "old.toml",
+    ];
+    assert_eq!(left, expected);
+    let (status, message) = delete_folder().await;
+    assert_eq!(status, 400);
+    assert!(message.contains("b.jpg") && message.contains("c.cr2"));
+    assert!(!message.contains(".toml") && photos.join("trip/old.toml").exists());
+
+    std::fs::remove_file(photos.join("trip/c.cr2")).unwrap();
+    let left = delete(&["b.jpg", "e.jpg"]).await;
+    assert_eq!(left, ["c.toml", "c.xmp", "old.toml"]);
+    let (status, message) = delete_folder().await;
+    assert_eq!(status, 200, "{message}");
+    assert!(!photos.join("trip").exists());
+}
+
+fn files_in(folder: &std::path::Path) -> Vec<String> {
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    files
+}
+
+#[tokio::test]
 async fn test_versions_go_along_when_an_image_is_moved_or_copied() {
     let temp_dir = TempDir::new().unwrap();
     let mut config = create_admin_config_with_users(&temp_dir);

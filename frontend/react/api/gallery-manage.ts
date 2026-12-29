@@ -90,7 +90,10 @@ async function adminRequest<T>(
       window.location.href = `/_login?return=${encodeURIComponent(window.location.pathname)}`;
       throw new ApiError('Unauthorized', 401);
     }
-    const text = await response.text();
+    let text = await response.text();
+    try {
+      text = JSON.parse(text).error || text;
+    } catch { /* It isn't JSON. */ }
     throw new ApiError(text || `HTTP ${response.status}`, response.status);
   }
 
