@@ -276,7 +276,7 @@ impl VideoProcessor {
         } else {
             let (width, height) = plan.output_dimensions;
             let filter = format!(
-                "select='isnan(prev_selected_t)+gte(t-prev_selected_t,1/{}-0.000001)',{}scale={width}:{height}:flags=lanczos,setsar=1,format=yuv420p,sidedata=mode=delete",
+                "select='isnan(prev_selected_t)+gte(t-prev_selected_t,1/{}-0.000001)',{}scale={width}:{height}:flags=lanczos:out_range=tv,setsar=1,format=yuv420p,sidedata=mode=delete",
                 settings.max_frame_rate,
                 tone_map(&source)
             );
@@ -289,6 +289,7 @@ impl VideoProcessor {
                 .arg(settings.max_video_bitrate.to_string())
                 .arg("-bufsize")
                 .arg((settings.max_video_bitrate * 2).to_string())
+                .args(["-color_range", "tv"])
                 .args(["-fps_mode", "vfr", "-metadata:s:v:0", "rotate=0"])
                 .arg("-threads")
                 .arg(self.tools.threads.to_string());
@@ -306,8 +307,6 @@ impl VideoProcessor {
                     "bt709",
                     "-colorspace",
                     "bt709",
-                    "-color_range",
-                    "tv",
                 ]);
             }
         }

@@ -557,3 +557,58 @@ async fn rejects_playlists_disguised_as_video_files() {
         Err(VideoError::Tool { .. })
     ));
 }
+
+#[tokio::test]
+async fn converts_full_range_color_as_phones_record_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    let Some(processor) = processor(&scratch).await else {
+        return;
+    };
+    let input = scratch.path().join("phone.mov");
+    ffmpeg(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x40A0E0:size=160x96:rate=24,scale=out_range=pc:out_color_matrix=bt709,format=yuvj420p",
+            "-t",
+            "1",
+            "-c:v",
+            "libx264",
+            "-color_range",
+            "pc",
+            "-colorspace",
+            "bt709",
+            "-threads",
+            "1",
+        ],
+        &input,
+    )
+    .await;
+    let prepared = processor
+        .prepare(
+            &input,
+            &VideoSettings::default(),
+            None,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let video = &prepared.manifest.source.video;
+    assert_eq!(video.pixel_format.as_deref(), Some("yuvj420p"));
+    let video = &prepared.manifest.playback.video;
+    assert_eq!(video.pixel_format.as_deref(), Some("yuv420p"));
+    assert_eq!(video.color_range.as_deref(), Some("tv"));
+
+    let result = Command::new(VideoTools::default().ffmpeg)
+        .args(["-v", "error", "-i"])
+        .arg(prepared.playback_path())
+        .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .await
+        .unwrap();
+    let pixel = &result.stdout[..3];
+    for (shown, recorded) in pixel.iter().zip([0x40u8, 0xA0, 0xE0]) {
+        assert!(shown.abs_diff(recorded) <= 4, "{pixel:?}");
+    }
+}
