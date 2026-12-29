@@ -62,3 +62,15 @@ impl From<tenrankai_users::UserStorageError> for AdminError {
         }
     }
 }
+
+impl From<crate::gallery::moves::MoveError> for AdminError {
+    fn from(err: crate::gallery::moves::MoveError) -> Self {
+        use crate::gallery::moves::MoveError;
+        match err {
+            MoveError::Exists(_) => AdminError::BadRequest(err.to_string()),
+            MoveError::Empty(_) => AdminError::NotFound(err.to_string()),
+            MoveError::Gallery(e) => e.into(),
+            _ => AdminError::Internal(err.to_string()),
+        }
+    }
+}

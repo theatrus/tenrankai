@@ -115,6 +115,7 @@ async fn analyze_new_images(
             }
         }
         let count = analyze_images(analyzer, gallery, images, || false).await;
+        gallery.new_images.done();
         if count > 0 {
             info!("Analyzed {count} new images in gallery '{gallery_name}'");
         }

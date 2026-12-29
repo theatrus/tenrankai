@@ -2578,3 +2578,89 @@ async fn test_move_a_folder_and_ask_before_more_people_can_see_it() {
     assert_eq!(status, 400, "{message}");
     assert!(message.contains("already exists") && exists("private/trip/a.jpg"));
 }
+
+#[tokio::test]
+async fn test_an_upload_that_is_complete_gets_its_place_after_a_restart() {
+    use tenrankai::storage::{ChunkedUpload, FilesystemStorage};
+    let temp_dir = TempDir::new().unwrap();
+    let config = create_admin_config_with_users(&temp_dir);
+    let photos = temp_dir.path().join("photos");
+    create_tagged_images(&photos, &[("trip/a.jpg", "")]);
+    let image = std::fs::read(photos.join("trip/a.jpg")).unwrap();
+    // The server stopped after the last part
+    let storage = FilesystemStorage::new(&photos);
+    let id = storage
+        .create_upload("trip/b.jpg", image.len() as u64, None)
+        .await
+        .unwrap();
+    storage
+        .append_chunk(&id, 0, image.clone().into())
+        .await
+        .unwrap();
+
+    let server = TestServer::new(create_app(config, None).await);
+    let ask = async || {
+        server
+            .method(axum::http::Method::HEAD, &format!("/_upload/main/{id}"))
+            .add_header(header::COOKIE, admin_cookie())
+            .add_header("Tus-Resumable", "1.0.0")
+            .await
+    };
+    let response = ask().await;
+    response.assert_status_ok();
+    assert_eq!(
+        response.header("Upload-Offset"),
+        image.len().to_string().as_str()
+    );
+    assert_eq!(std::fs::read(photos.join("trip/b.jpg")).unwrap(), image);
+    assert!(ask().await.status_code().is_client_error());
+}
+
+#[tokio::test]
+async fn test_a_copy_that_is_not_complete_cannot_be_seen() {
+    let temp_dir = TempDir::new().unwrap();
+    let config = create_admin_config_with_users(&temp_dir);
+    let photos = temp_dir.path().join("photos");
+    create_tagged_images(&photos, &[("trip/a.jpg", "")]);
+    let part = "trip/.tenrankai-new-CM5TwB";
+    std::fs::copy(photos.join("trip/a.jpg"), photos.join(part)).unwrap();
+
+    let server = TestServer::new(create_app(config, None).await);
+    let ask = async |address: String| {
+        (server.get(&address))
+            .add_header(header::COOKIE, admin_cookie())
+            .await
+    };
+    let folder = ask("/api/gallery/main/data/trip".into()).await.text();
+    assert!(folder.contains("a.jpg"), "{folder}");
+    assert!(!folder.contains("tenrankai-new"), "{folder}");
+
+    ask("/gallery/image/trip/a.jpg".into())
+        .await
+        .assert_status_ok();
+    ask("/gallery/detail/trip/a.jpg".into())
+        .await
+        .assert_status_ok();
+
+    let missing = "trip/.tenrankai-new-nobody";
+    for (before, after) in [
+        ("/gallery/image/", ""),
+        ("/gallery/image/", "?size=thumbnail"),
+        ("/gallery/image/", "?size=large"),
+        ("/gallery/_image/", ""),
+        ("/gallery/_download/", ""),
+        ("/gallery/_raw/", ""),
+        ("/gallery/detail/", ""),
+        ("/api/gallery/main/image/", ""),
+        ("/api/gallery/main/metadata/", ""),
+    ] {
+        let response = ask(format!("{before}{part}{after}")).await;
+        let nothing = ask(format!("{before}{missing}{after}")).await;
+        assert_eq!(response.status_code(), nothing.status_code(), "{before}");
+        assert_eq!(
+            response.text().replace(part, missing),
+            nothing.text(),
+            "{before}"
+        );
+    }
+}

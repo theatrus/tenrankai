@@ -1,5 +1,6 @@
 //! Renaming an image.
 
+use super::handlers::finish_without_client;
 use super::{AdminError, RequireAdmin};
 use crate::{
     ResolvedState,
@@ -56,7 +57,13 @@ pub async fn rename_gallery_image(
         .get_path(&request.path)
         .map_or(request.path.clone(), str::to_string);
 
-    let renamed = gallery.rename_image(&path, &request.new_name).await?;
+    let renamed = {
+        let gallery = gallery.clone();
+        finish_without_client(
+            async move { Ok(gallery.rename_image(&path, &request.new_name).await?) },
+        )
+        .await?
+    };
     if let Some(queue) = app_state.cache_queue() {
         for (_, new) in &renamed.files {
             let extension = new.rsplit('.').next().unwrap_or_default();

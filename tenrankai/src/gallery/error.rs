@@ -41,6 +41,12 @@ pub enum GalleryError {
     #[error("{path} has an error, so it can't be changed: {error}")]
     BrokenFolderFile { path: String, error: String },
 
+    #[error("The server is stopping. It will finish this when it is back.")]
+    Interrupted,
+
+    #[error("The server is restarting. Try again in a moment.")]
+    Restarting,
+
     #[error("Processing error: {0}")]
     ProcessingError(String),
 }

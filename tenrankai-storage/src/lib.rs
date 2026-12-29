@@ -107,6 +107,10 @@ pub mod header_sizes {
     pub const PNG_HEADER: u64 = 64 * 1024;
 }
 
+/// The start of the names of files that are still being written. If the
+/// server stops, they stay behind.
+pub const STAGING_PREFIX: &str = ".tenrankai-new-";
+
 /// Async storage operations trait.
 ///
 /// This trait defines the interface for all storage backends. Implementations
@@ -142,6 +146,12 @@ pub trait Storage: Send + Sync + 'static {
     /// Copy an object within this backend without buffering media in memory.
     async fn copy(&self, _source: &str, _destination: &str) -> Result<(), StorageError> {
         Err(StorageError::Other("object copying is unsupported".into()))
+    }
+
+    /// Return only when a written file would survive a power cut. Remote
+    /// storage promises that for every write.
+    async fn sync(&self, _path: &str) -> Result<(), StorageError> {
+        Ok(())
     }
 
     /// Check if object exists.

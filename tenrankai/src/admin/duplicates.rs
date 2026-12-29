@@ -1,5 +1,6 @@
 //! The page where an owner goes through images that look alike.
 
+use super::handlers::finish_without_client;
 use super::{AdminError, RequireAdmin};
 use crate::{
     ResolvedState,
@@ -208,13 +209,17 @@ pub async fn delete_duplicates(
     Path(name): Path<String>,
     Json(request): Json<DeleteDuplicatesRequest>,
 ) -> Result<Json<serde_json::Value>, AdminError> {
-    gallery(&app_state, &name)?
-        .delete_duplicates(
-            &request.keep,
-            &request.delete,
-            request.move_details,
-            &user.username,
-        )
-        .await?;
+    let gallery = gallery(&app_state, &name)?.clone();
+    finish_without_client(async move {
+        Ok(gallery
+            .delete_duplicates(
+                &request.keep,
+                &request.delete,
+                request.move_details,
+                &user.username,
+            )
+            .await?)
+    })
+    .await?;
     Ok(Json(serde_json::json!({ "success": true })))
 }

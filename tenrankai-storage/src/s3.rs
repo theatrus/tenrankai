@@ -747,12 +747,15 @@ impl S3Storage {
         }
     }
 
-    /// Get the key for upload buffer data.
-    fn upload_buffer_key(&self, upload_id: &str) -> String {
+    /// Get the key for upload buffer data. Each offset has its own, so that
+    /// the state always finds the buffer that it was saved with, even if the
+    /// server stopped before it could save the next state.
+    fn upload_buffer_key(&self, info: &UploadInfo) -> String {
+        let name = format!("{}-{}.buffer", info.upload_id, info.current_offset);
         if self.prefix.is_empty() {
-            format!("{}/{}.buffer", S3_UPLOADS_PREFIX, upload_id)
+            format!("{}/{}", S3_UPLOADS_PREFIX, name)
         } else {
-            format!("{}/{}/{}.buffer", self.prefix, S3_UPLOADS_PREFIX, upload_id)
+            format!("{}/{}/{}", self.prefix, S3_UPLOADS_PREFIX, name)
         }
     }
 
@@ -826,8 +829,8 @@ impl S3Storage {
     }
 
     /// Read the current buffer for an upload.
-    async fn read_buffer(&self, upload_id: &str) -> Result<Bytes, StorageError> {
-        let key = self.upload_buffer_key(upload_id);
+    async fn read_buffer(&self, info: &UploadInfo) -> Result<Bytes, StorageError> {
+        let key = self.upload_buffer_key(info);
 
         let result = self
             .client
@@ -861,8 +864,8 @@ impl S3Storage {
     }
 
     /// Write buffer data.
-    async fn write_buffer(&self, upload_id: &str, data: Bytes) -> Result<(), StorageError> {
-        let key = self.upload_buffer_key(upload_id);
+    async fn write_buffer(&self, info: &UploadInfo, data: Bytes) -> Result<(), StorageError> {
+        let key = self.upload_buffer_key(info);
 
         self.client
             .put_object()
@@ -877,8 +880,8 @@ impl S3Storage {
     }
 
     /// Delete buffer data.
-    async fn delete_buffer(&self, upload_id: &str) -> Result<(), StorageError> {
-        let key = self.upload_buffer_key(upload_id);
+    async fn delete_buffer(&self, info: &UploadInfo) -> Result<(), StorageError> {
+        let key = self.upload_buffer_key(info);
         let _ = self
             .client
             .delete_object()
@@ -887,6 +890,26 @@ impl S3Storage {
             .send()
             .await;
         Ok(())
+    }
+
+    /// The buffer that belongs to this state, or an error if any of it is gone
+    async fn read_whole_buffer(&self, state: &S3UploadState) -> Result<Bytes, StorageError> {
+        if state.buffered_size == 0 {
+            return Ok(Bytes::new());
+        }
+        let buffer = self.read_buffer(&state.info).await?;
+        if buffer.len() as u64 != state.buffered_size {
+            return Err(StorageError::Other(format!(
+                "Part of the upload of {} is lost. Upload it again.",
+                state.info.path
+            )));
+        }
+        Ok(buffer)
+    }
+
+    /// Whether the whole file is in its place
+    async fn is_uploaded(&self, info: &UploadInfo) -> bool {
+        (self.metadata(&info.path).await).is_ok_and(|file| file.size == info.total_size)
     }
 
     /// Upload a part to S3 multipart upload.
@@ -981,8 +1004,8 @@ impl ChunkedUpload for S3Storage {
         }
 
         // Read existing buffer and append new data
-        let existing_buffer = self.read_buffer(upload_id).await?;
-        let mut buffer = existing_buffer.to_vec();
+        let before = state.info.clone();
+        let mut buffer = self.read_whole_buffer(&state).await?.to_vec();
         buffer.extend_from_slice(&data);
 
         let data_len = data.len() as u64;
@@ -1010,13 +1033,14 @@ impl ChunkedUpload for S3Storage {
 
         // Save remaining buffer
         if !buffer.is_empty() {
-            self.write_buffer(upload_id, Bytes::from(buffer)).await?;
-        } else {
-            self.delete_buffer(upload_id).await?;
+            self.write_buffer(&state.info, Bytes::from(buffer)).await?;
         }
 
         // Save state
         self.save_upload_state(&state).await?;
+        if state.info.current_offset != before.current_offset {
+            self.delete_buffer(&before).await?;
+        }
 
         Ok(state.info.current_offset)
     }
@@ -1039,16 +1063,15 @@ impl ChunkedUpload for S3Storage {
 
         // Upload any remaining buffer as the final part
         if state.buffered_size > 0 {
-            let buffer = self.read_buffer(upload_id).await?;
-            if !buffer.is_empty() {
-                let part_number = (state.completed_parts.len() + 1) as i32;
-                let etag = self.upload_part(&state, part_number, buffer).await?;
-                state.completed_parts.push(S3CompletedPart {
-                    part_number,
-                    e_tag: etag,
-                });
+            let buffer = self.read_whole_buffer(&state).await?;
+            let part_number = (state.completed_parts.len() + 1) as i32;
+            match self.upload_part(&state, part_number, buffer).await {
+                Ok(e_tag) => state
+                    .completed_parts
+                    .push(S3CompletedPart { part_number, e_tag }),
+                Err(_) if self.is_uploaded(&state.info).await => {}
+                Err(e) => return Err(e),
             }
-            self.delete_buffer(upload_id).await?;
         }
 
         // Complete the multipart upload
@@ -1069,7 +1092,8 @@ impl ChunkedUpload for S3Storage {
             .set_parts(Some(completed_parts))
             .build();
 
-        self.client
+        if let Err(e) = self
+            .client
             .complete_multipart_upload()
             .bucket(&self.bucket)
             .key(&key)
@@ -1077,7 +1101,19 @@ impl ChunkedUpload for S3Storage {
             .multipart_upload(completed_upload)
             .send()
             .await
-            .map_err(|e| StorageError::Other(format!("S3 CompleteMultipartUpload error: {}", e)))?;
+        {
+            let e = e.into_service_error();
+            // Then this was done before the server stopped
+            if aws_sdk_s3::error::ProvideErrorMetadata::code(&e) != Some("NoSuchUpload")
+                || !self.is_uploaded(&state.info).await
+            {
+                return Err(StorageError::Other(format!(
+                    "S3 CompleteMultipartUpload error: {}",
+                    e
+                )));
+            }
+        }
+        self.delete_buffer(&state.info).await?;
 
         // Delete metadata
         let meta_key = self.upload_meta_key(upload_id);
@@ -1105,10 +1141,8 @@ impl ChunkedUpload for S3Storage {
                 .upload_id(&state.multipart_upload_id)
                 .send()
                 .await;
+            self.delete_buffer(&state.info).await?;
         }
-
-        // Delete buffer
-        self.delete_buffer(upload_id).await?;
 
         // Delete metadata
         let meta_key = self.upload_meta_key(upload_id);
