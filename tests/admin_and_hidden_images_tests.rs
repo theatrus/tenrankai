@@ -2389,6 +2389,9 @@ async fn test_move_a_folder_and_ask_before_more_people_can_see_it() {
     write("secret/_folder.md", &role("none"));
     write("hidden/_folder.md", "+++\nhidden = true\n+++\n");
     write("faces/_folder.md", "+++\nhide_faces = true\n+++\n");
+    let check_first = "+++\n[hide_faces]\ncheck_first = true\n+++\n";
+    write("checked/_folder.md", check_first);
+    write("checked too/_folder.md", check_first);
     write("private/open/_folder.md", &role("viewer"));
     write("private/closed/_folder.md", &role("none"));
     let folders = [
@@ -2398,6 +2401,7 @@ async fn test_move_a_folder_and_ask_before_more_people_can_see_it() {
         "private/closed/sub",
         "hidden/x",
         "faces/y",
+        "checked/z",
     ];
     for folder in folders {
         create_tagged_images(&photos, &[(&format!("{folder}/a.jpg"), "")]);
@@ -2443,6 +2447,17 @@ async fn test_move_a_folder_and_ask_before_more_people_can_see_it() {
         assert!(message.contains(reason), "{folder}: {message}");
         assert!(exists(folder), "{folder}");
     }
+
+    // Images that wait for an owner's check, with and without covered faces
+    let unchecked = "Images that no owner has checked";
+    let (status, message) = move_folder("checked/z", "faces", false).await;
+    assert_eq!(status, 428, "{message}");
+    assert!(message.contains(unchecked) && !message.contains("covered"));
+    let (status, message) = move_folder("checked/z", "open", false).await;
+    assert_eq!(status, 428, "{message}");
+    assert!(message.contains(unchecked) && message.contains("covered"));
+    assert_eq!(move_folder("checked/z", "checked too", false).await.0, 200);
+    assert_eq!(move_folder("faces/y", "checked too", false).await.0, 200);
 
     // These stay as they are: into another private folder, and with
     // permissions of their own

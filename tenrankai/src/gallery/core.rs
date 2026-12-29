@@ -1423,10 +1423,15 @@ impl Gallery {
             opened.push("It will be listed in the gallery, because it is hidden now only through the folder that it is in.");
         }
         if own.is_none_or(|own| own.hide_faces.is_none())
-            && self.hide_faces_in(folder).is_some()
-            && self.hide_faces_in(parent_folder(new_path)).is_none()
+            && let Some(old) = self.hide_faces_in(folder)
         {
-            opened.push("The faces in its images will no longer be covered.");
+            let new = self.hide_faces_in(parent_folder(new_path));
+            if new.is_none() {
+                opened.push("The faces in its images will no longer be covered.");
+            }
+            if old.check_first && !new.is_some_and(|new| new.check_first) {
+                opened.push("Images that no owner has checked yet will be shown.");
+            }
         }
         Ok(opened)
     }
