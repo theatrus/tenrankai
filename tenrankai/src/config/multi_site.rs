@@ -56,6 +56,10 @@ pub struct RootConfig {
     #[serde(default)]
     pub cache_queue: Option<CacheQueueConfig>,
 
+    /// A program that makes pictures of RAW files
+    #[serde(default)]
+    pub raw_processor: Option<tenrankai_raw::RawProcessorConfig>,
+
     /// Plate-solving data files (shared across all sites)
     #[serde(default)]
     pub astro: Option<super::types::AstroConfig>,
@@ -72,6 +76,7 @@ impl From<RootConfig> for super::types::Config {
             image_tagger: config.image_tagger,
             image_analysis: config.image_analysis,
             cache_queue: config.cache_queue,
+            raw_processor: config.raw_processor,
             astro: config.astro,
         }
     }
@@ -108,6 +113,7 @@ mod tests {
             image_tagger: None,
             image_analysis: None,
             cache_queue: None,
+            raw_processor: None,
             astro: None,
         };
 

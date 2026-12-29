@@ -11,6 +11,7 @@ use super::types::*;
 use crate::cache::queue::{CacheCleanupRequest, CacheGenerationRequest};
 use crate::gallery::grouping::{FileEntry, extract_base_name};
 use crate::gallery::path_utils::{self, SidecarPaths};
+use crate::gallery::raw_render::RawProcessor;
 use crate::gallery::rename::sidecar_paths;
 use crate::gallery::{FolderConfig, SortDirection, SortOrder};
 use crate::permissions::types::RolePermissions;
@@ -1179,6 +1180,9 @@ pub async fn list_site_galleries(
                 edited_view: config.edited_view,
                 link_exports: config.link_exports,
                 apply_raw_edits: config.apply_raw_edits,
+                raw_processor: config.raw_processor,
+                raw_processor_cameras: config.raw_processor_cameras.clone(),
+                has_raw_processor: RawProcessor::is_available(),
                 video: config.video.clone(),
                 name,
                 url_prefix: config.url_prefix,
@@ -1233,6 +1237,9 @@ pub async fn get_site_gallery(
         edited_view: config.edited_view,
         link_exports: config.link_exports,
         apply_raw_edits: config.apply_raw_edits,
+        raw_processor: config.raw_processor,
+        raw_processor_cameras: config.raw_processor_cameras.clone(),
+        has_raw_processor: RawProcessor::is_available(),
         video: config.video.clone(),
         name,
         url_prefix: config.url_prefix,
@@ -1478,6 +1485,11 @@ async fn save_gallery_config(
             edited_view: request.edited_view.unwrap_or(existing.edited_view),
             link_exports: request.link_exports.unwrap_or(existing.link_exports),
             apply_raw_edits: request.apply_raw_edits.unwrap_or(existing.apply_raw_edits),
+            raw_processor: request.raw_processor.unwrap_or(existing.raw_processor),
+            raw_processor_cameras: request
+                .raw_processor_cameras
+                .clone()
+                .unwrap_or(existing.raw_processor_cameras),
         }
     } else if let Some(proto) = prototype_config {
         // New gallery - use prototype config as template
@@ -1525,6 +1537,11 @@ async fn save_gallery_config(
             edited_view: request.edited_view.unwrap_or(proto.edited_view),
             link_exports: request.link_exports.unwrap_or(proto.link_exports),
             apply_raw_edits: request.apply_raw_edits.unwrap_or(proto.apply_raw_edits),
+            raw_processor: request.raw_processor.unwrap_or(proto.raw_processor),
+            raw_processor_cameras: request
+                .raw_processor_cameras
+                .clone()
+                .unwrap_or_else(|| proto.raw_processor_cameras.clone()),
         }
     } else {
         // New gallery - use hardcoded defaults (no prototype available)
@@ -1577,6 +1594,8 @@ async fn save_gallery_config(
             edited_view: request.edited_view.unwrap_or(false),
             link_exports: request.link_exports.unwrap_or(false),
             apply_raw_edits: request.apply_raw_edits.unwrap_or(false),
+            raw_processor: request.raw_processor.unwrap_or(false),
+            raw_processor_cameras: request.raw_processor_cameras.clone().unwrap_or_default(),
         }
     };
 
@@ -1599,6 +1618,9 @@ async fn save_gallery_config(
         edited_view: stored_config.edited_view,
         link_exports: stored_config.link_exports,
         apply_raw_edits: stored_config.apply_raw_edits,
+        raw_processor: stored_config.raw_processor,
+        raw_processor_cameras: stored_config.raw_processor_cameras.clone(),
+        has_raw_processor: RawProcessor::is_available(),
         video: stored_config.video.clone(),
         name: name.to_string(),
         url_prefix: request.url_prefix,
@@ -2032,19 +2054,21 @@ pub async fn get_folder_permissions(
     // read_folder_metadata_full returns Option<FolderMetadata>
     let metadata = gallery_obj.read_folder_metadata_full(&folder_path).await;
 
-    let (hide_faces, show_raw, edited_view, link_exports, apply_raw_edits) = metadata
-        .as_ref()
-        .map(|meta| {
-            let config = &meta.config;
-            (
-                config.hide_faces.clone(),
-                config.show_raw,
-                config.edited_view,
-                config.link_exports,
-                config.apply_raw_edits,
-            )
-        })
-        .unwrap_or_default();
+    let (hide_faces, show_raw, edited_view, link_exports, apply_raw_edits, raw_processor) =
+        metadata
+            .as_ref()
+            .map(|meta| {
+                let config = &meta.config;
+                (
+                    config.hide_faces.clone(),
+                    config.show_raw,
+                    config.edited_view,
+                    config.link_exports,
+                    config.apply_raw_edits,
+                    config.raw_processor,
+                )
+            })
+            .unwrap_or_default();
     let (
         hidden,
         hidden_images,
@@ -2131,6 +2155,7 @@ pub async fn get_folder_permissions(
         edited_view,
         link_exports,
         apply_raw_edits,
+        raw_processor,
         hidden,
         hidden_images,
         permissions,
@@ -2319,6 +2344,9 @@ pub async fn update_folder_permissions(
     if let Some(on) = request.apply_raw_edits {
         file.set_switch("apply_raw_edits", on);
     }
+    if let Some(on) = request.raw_processor {
+        file.set_switch("raw_processor", on);
+    }
     let FolderConfig {
         hidden_images,
         hide_faces,
@@ -2326,6 +2354,7 @@ pub async fn update_folder_permissions(
         edited_view,
         link_exports,
         apply_raw_edits,
+        raw_processor,
         ..
     } = file.config().map_err(AdminError::BadRequest)?;
     gallery_obj.write_folder_file(&folder_path, &file).await?;
@@ -2335,12 +2364,19 @@ pub async fn update_folder_permissions(
         .refresh_folder_cache()
         .await
         .map_err(|e| AdminError::Internal(format!("Failed to refresh folder cache: {}", e)))?;
-    let switches = (show_raw, edited_view, link_exports, apply_raw_edits);
+    let switches = (
+        show_raw,
+        edited_view,
+        link_exports,
+        apply_raw_edits,
+        raw_processor,
+    );
     if (
         before.show_raw,
         before.edited_view,
         before.link_exports,
         before.apply_raw_edits,
+        before.raw_processor,
     ) != switches
     {
         gallery_obj.rescan.notify_one();
@@ -2352,6 +2388,7 @@ pub async fn update_folder_permissions(
         edited_view,
         link_exports,
         apply_raw_edits,
+        raw_processor,
         hidden: request.hidden,
         hidden_images,
         permissions: request.permissions,

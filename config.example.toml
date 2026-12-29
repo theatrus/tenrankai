@@ -99,6 +99,25 @@ config_storage = "config.d"
 # model = "gpt-4o"  # Default model for image analysis
 
 # =============================================================================
+# Optional: RAW Processor
+# =============================================================================
+# A program that makes pictures of edited RAW files for the galleries with
+# `raw_processor = true`. Without more settings this is RawTherapee, which must
+# be on the server. It gets the settings from Lightroom out of the XMP file,
+# except for tone curves, masks and other local changes.
+#
+# [raw_processor]
+# program = "rawtherapee-cli"
+# max_size = 4096         # Longest side of a picture in pixels
+# timeout_seconds = 120
+#
+# Another program needs its arguments, with {input} for the RAW file, {output}
+# for the picture, and if it wants them {xmp} and {size}:
+# program = "darktable-cli"
+# arguments = ["{input}", "{xmp}", "{output}", "--width", "{size}", "--height", "{size}"]
+# crops = true            # It crops the picture itself
+
+# =============================================================================
 # Optional: Image Tagger
 # =============================================================================
 # Finds keywords for images with a model that runs in the server (RAM++), so

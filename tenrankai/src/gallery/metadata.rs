@@ -1,6 +1,5 @@
 use super::cache::can_be_animated;
 use super::core::parent_folder;
-use super::edited;
 use super::indexing::ImageIndexer;
 use super::metadata_sources::{merge_metadata_sources, parse_xmp_content};
 use super::path_utils::{FileExtension, SidecarPaths};
@@ -13,6 +12,7 @@ use rand::seq::SliceRandom;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::SystemTime;
+use tenrankai_raw::xmp;
 use tenrankai_storage::StorageEntry;
 use tracing::{debug, info, trace};
 
@@ -1485,6 +1485,7 @@ impl Gallery {
             && !tenrankai_video::is_video_path(relative_path)
             && (self.edited_view_in(parent_folder(relative_path))
                 || self.apply_raw_edits_in(parent_folder(relative_path))
+                || self.raw_processor_in(parent_folder(relative_path))
                 || self.links_exports_anywhere())
         {
             return true;
@@ -1565,9 +1566,9 @@ impl Gallery {
             .as_ref()
             .zip(xmp.as_deref())
             .and_then(|(raw, xmp)| raw.edits(relative_path, xmp));
-        let edited = xmp.as_deref().is_some_and(edited::has_changes)
-            || edited::embedded_xmp(&image_data).is_some_and(|xmp| edited::has_changes(&xmp))
-            || (raw.is_none() && software.as_deref().is_some_and(edited::is_editor));
+        let edited = xmp.as_deref().is_some_and(xmp::has_changes)
+            || xmp::embedded_xmp(&image_data).is_some_and(|xmp| xmp::has_changes(&xmp))
+            || (raw.is_none() && software.as_deref().is_some_and(xmp::is_editor));
 
         // Load user metadata from storage (handles both .md and .toml sidecars with caching)
         let user_metadata = self

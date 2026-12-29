@@ -38,7 +38,7 @@ impl RawPreview {
 
     pub fn dimensions(&self, jpeg: &[u8]) -> ((u32, u32), bool) {
         let orientation = self.full_orientation(jpeg);
-        let dimensions = if super::swaps_axes(orientation) {
+        let dimensions = if tenrankai_image::formats::swaps_axes(orientation) {
             (self.height, self.width)
         } else {
             (self.width, self.height)

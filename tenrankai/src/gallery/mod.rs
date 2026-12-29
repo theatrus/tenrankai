@@ -3,7 +3,6 @@ mod cache;
 mod core;
 pub(crate) mod duplicate_choices;
 pub(crate) mod duplicates;
-mod edited;
 mod error;
 mod exports;
 mod faces;
@@ -17,6 +16,7 @@ mod metadata;
 pub mod metadata_sources;
 pub mod path_utils;
 pub(crate) mod raw_preview;
+pub mod raw_render;
 pub(crate) mod rename;
 mod task_deduplicator;
 mod types;
@@ -157,6 +157,9 @@ pub struct Gallery {
     pub(crate) export_links: std::sync::RwLock<exports::ExportLinks>,
     /// The same as in `image_cache`, for the names of cached files
     pub(crate) raw_edits: std::sync::RwLock<std::collections::HashMap<String, types::RawEdits>>,
+    pub(crate) raw_renders: raw_render::RawRenders,
+    pub(crate) raw_processor: Option<Arc<raw_render::RawProcessor>>,
+    pub(crate) raw_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Asks for a rescan before the next one is due
     pub(crate) rescan: tokio::sync::Notify,
     pub(crate) video_records: RwLock<std::collections::HashMap<String, video::VideoRecord>>,
@@ -219,6 +222,9 @@ impl Gallery {
             folder_settings: Default::default(),
             export_links: Default::default(),
             raw_edits: Default::default(),
+            raw_renders: Default::default(),
+            raw_processor: raw_render::RawProcessor::shared(),
+            raw_task: Mutex::new(None),
             rescan: Default::default(),
             video_records: RwLock::new(std::collections::HashMap::new()),
             video_wakeup: tokio::sync::Notify::new(),
@@ -536,8 +542,10 @@ impl Gallery {
         // Also cancel any running pre-generation tasks
         self.pregeneration_token.lock().await.cancel();
 
-        if let Some(task) = self.video_task.lock().await.take() {
-            let _ = task.await;
+        for task in [&self.video_task, &self.raw_task] {
+            if let Some(task) = task.lock().await.take() {
+                let _ = task.await;
+            }
         }
 
         // Wait for blocking image tasks and queue-dispatched video jobs to complete

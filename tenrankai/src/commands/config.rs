@@ -311,6 +311,8 @@ pub async fn handle_add_gallery_command(
         edited_view: false,
         link_exports: false,
         apply_raw_edits: false,
+        raw_processor: false,
+        raw_processor_cameras: Vec::new(),
     };
 
     storage

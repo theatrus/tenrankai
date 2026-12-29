@@ -126,6 +126,9 @@ export interface SiteGalleryInfo {
   edited_view?: boolean;
   link_exports?: boolean;
   apply_raw_edits?: boolean;
+  raw_processor?: boolean;
+  raw_processor_cameras?: string[];
+  has_raw_processor?: boolean;
   search?: boolean;
   video?: VideoSettings | null;
   name: string;
@@ -151,6 +154,8 @@ export interface CreateGalleryRequest {
   edited_view?: boolean;
   link_exports?: boolean;
   apply_raw_edits?: boolean;
+  raw_processor?: boolean;
+  raw_processor_cameras?: string[];
   search?: boolean;
   enable_video?: boolean;
   video?: VideoSettings | null;
@@ -208,6 +213,7 @@ export interface FolderPermissions {
   edited_view?: boolean | null;
   link_exports?: boolean | null;
   apply_raw_edits?: boolean | null;
+  raw_processor?: boolean | null;
   hidden: boolean;
   permissions: PermissionConfig;
   description: string;
@@ -225,6 +231,7 @@ export interface UpdateFolderPermissionsRequest {
   edited_view?: boolean | null;
   link_exports?: boolean | null;
   apply_raw_edits?: boolean | null;
+  raw_processor?: boolean | null;
   hidden: boolean;
   permissions: PermissionConfig;
   description: string;

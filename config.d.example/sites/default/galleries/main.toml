@@ -83,8 +83,15 @@ max_per_folder = 3
 # an edited version found with link_exports is shown instead.
 # apply_raw_edits = true
 
-# A folder can set show_raw, edited_view, link_exports and apply_raw_edits for
-# itself, and for the folders below it, in its _folder.md.
+# Have the program in the [raw_processor] section of config.toml make pictures
+# of edited RAW files, in the background. Its colors come closer to those in
+# Lightroom, but each photo takes a few seconds and a few MB in the cache.
+# raw_processor = true
+# raw_processor_cameras = ["ILCE-7CR"]   # Only for these; leave out for all
+
+# A folder can set show_raw, edited_view, link_exports, apply_raw_edits and the
+# two raw_processor settings for itself, and for the folders below it, in its
+# _folder.md.
 
 # Optional: let people search the gallery, with a search box on its pages. It
 # finds images by tag, AI keyword, caption, folder title and, with

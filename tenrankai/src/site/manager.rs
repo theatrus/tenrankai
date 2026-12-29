@@ -100,6 +100,7 @@ impl SiteManager {
         // the retired workers have exited (see replace_site).
         for gallery in site.galleries().values() {
             Gallery::start_video_worker(gallery.clone()).await;
+            Gallery::start_raw_worker(gallery.clone()).await;
         }
     }
 

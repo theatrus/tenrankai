@@ -15,6 +15,8 @@ pub(crate) struct FolderSettings {
     edited_view: Option<bool>,
     link_exports: Option<bool>,
     apply_raw_edits: Option<bool>,
+    raw_processor: Option<bool>,
+    raw_processor_cameras: Option<Vec<String>>,
 }
 
 impl From<&FolderConfig> for FolderSettings {
@@ -25,6 +27,8 @@ impl From<&FolderConfig> for FolderSettings {
             edited_view: config.edited_view,
             link_exports: config.link_exports,
             apply_raw_edits: config.apply_raw_edits,
+            raw_processor: config.raw_processor,
+            raw_processor_cameras: config.raw_processor_cameras.clone(),
         }
     }
 }
@@ -132,6 +136,16 @@ impl Gallery {
     pub(crate) fn apply_raw_edits_in(&self, folder: &str) -> bool {
         self.folder_setting(folder, |settings| settings.apply_raw_edits)
             .unwrap_or(self.config.apply_raw_edits)
+    }
+
+    pub(crate) fn raw_processor_in(&self, folder: &str) -> bool {
+        self.folder_setting(folder, |settings| settings.raw_processor)
+            .unwrap_or(self.config.raw_processor)
+    }
+
+    pub(crate) fn raw_processor_cameras_in(&self, folder: &str) -> Vec<String> {
+        self.folder_setting(folder, |settings| settings.raw_processor_cameras.clone())
+            .unwrap_or_else(|| self.config.raw_processor_cameras.clone())
     }
 
     pub(crate) fn edited_view_in(&self, folder: &str) -> bool {

@@ -279,7 +279,7 @@ pub struct ImageInfo {
     /// The image that this edited one was made from
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original: Option<LinkedImage>,
-    /// Whether the pictures have edits from Lightroom applied to them, which
+    /// Whether the server applied edits from Lightroom to the pictures, which
     /// only come close to what Lightroom shows
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub approximate_edits: bool,
@@ -355,7 +355,7 @@ pub(crate) type SourceTimes = [Option<SystemTime>; 4];
 /// The Camera Raw settings of a RAW file, from its XMP file
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RawEdits {
-    pub settings: tenrankai_image::camera_raw::CameraRawEdits,
+    pub settings: tenrankai_raw::CameraRawEdits,
     /// The size of the image with them
     pub dimensions: (u32, u32),
 }
@@ -473,6 +473,12 @@ pub(crate) struct FolderConfig {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_raw_edits: Option<bool>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_processor: Option<bool>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_processor_cameras: Option<Vec<String>>,
 
     #[serde(default)]
     pub permissions: crate::permissions::types::PermissionConfig,

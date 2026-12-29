@@ -599,6 +599,8 @@ mod tests {
             edited_view: false,
             link_exports: false,
             apply_raw_edits: false,
+            raw_processor: false,
+            raw_processor_cameras: Vec::new(),
         }
     }
 

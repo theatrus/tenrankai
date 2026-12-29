@@ -172,6 +172,8 @@ impl Default for GallerySystemConfig {
             edited_view: false,
             link_exports: false,
             apply_raw_edits: false,
+            raw_processor: false,
+            raw_processor_cameras: Vec::new(),
         }
     }
 }
@@ -200,6 +202,7 @@ impl Default for Config {
             image_tagger: None,
             image_analysis: None,
             cache_queue: None,
+            raw_processor: None,
             astro: None,
         }
     }

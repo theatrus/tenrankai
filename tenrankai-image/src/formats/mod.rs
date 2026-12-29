@@ -4,7 +4,6 @@ pub mod avif;
 pub mod heif;
 pub mod jpeg;
 pub mod png;
-pub mod raw;
 pub mod webp;
 
 pub use super::types::OutputFormat;
