@@ -243,6 +243,9 @@ pub struct ImageInfo {
     pub media_kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<super::video::VideoInfo>,
+    /// The clip of a Live Photo
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_clip: Option<super::video::VideoInfo>,
     /// Only for people to read: "Image 3" unless images are indexed by
     /// filename. For a path, use `path`.
     #[serde(rename = "name")]
@@ -378,6 +381,10 @@ pub(crate) struct ImageMetadata {
     /// that can't be animated, or from before the field existed.
     #[serde(default)]
     pub animation_ms: Option<u64>,
+    /// Whether a video is the clip of a Live Photo. None for an image, or if
+    /// the video has not been read for this.
+    #[serde(default)]
+    pub live_photo_clip: Option<bool>,
     /// Whether someone changed the image after the camera made it. None for a
     /// video, or from before the field existed.
     #[serde(default)]
@@ -582,4 +589,7 @@ pub(crate) struct ImageGroup {
     pub versions: Vec<ImageVersion>,
     /// Base filename without version suffix (for grouping)
     pub base_name: String,
+    /// The clip of a Live Photo, a file that isn't listed
+    #[serde(default)]
+    pub live_clip: Option<String>,
 }

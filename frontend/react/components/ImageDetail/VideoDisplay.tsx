@@ -7,7 +7,7 @@ export function formatVideoDuration(seconds?: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-export function VideoDisplay({ image, onRefresh }: { image: ImageInfo; onRefresh?: () => void }) {
+export function VideoDisplay({ image, onRefresh, autoPlay }: { image: ImageInfo; onRefresh?: () => void; autoPlay?: boolean }) {
   const [playbackError, setPlaybackError] = useState(false);
   const [playbackAttempt, setPlaybackAttempt] = useState(0);
   const playerRef = useRef<HTMLVideoElement>(null);
@@ -58,6 +58,7 @@ export function VideoDisplay({ image, onRefresh }: { image: ImageInfo; onRefresh
           width={image.dimensions[0] || undefined}
           height={image.dimensions[1] || undefined}
           controls
+          autoPlay={autoPlay}
           playsInline
           preload="metadata"
           aria-label={image.title || image.name}

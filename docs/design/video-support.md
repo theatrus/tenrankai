@@ -223,7 +223,7 @@ download permissions control the unsanitized source.
 
 Adaptive streaming, multiple quality levels, hardware encoders, HDR playback,
 animated hover previews/scrub sprites, trimming/editing, audio transcription,
-timestamped comments, automatic Live Photo grouping, and video watermarking.
+timestamped comments, and video watermarking.
 
 ## References
 

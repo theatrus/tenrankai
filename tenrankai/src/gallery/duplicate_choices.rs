@@ -282,6 +282,9 @@ impl Gallery {
             if !group.versions.is_empty() {
                 return Ok(Some("it has other versions"));
             }
+            if group.live_clip.is_some() {
+                return Ok(Some("it has the clip of a Live Photo"));
+            }
         }
         if exists(&self.source_storage, &SidecarPaths::for_image(path).xmp).await? {
             return Ok(Some("it has an XMP file"));

@@ -230,6 +230,7 @@ impl Gallery {
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            live_photo_clip: self.live_photo_clip(path, modified).await,
             edited: None,
             raw_edits: None,
             source_times: None,

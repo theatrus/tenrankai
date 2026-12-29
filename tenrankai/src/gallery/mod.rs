@@ -13,6 +13,7 @@ pub mod grouping;
 mod handlers;
 pub mod image_processing;
 mod indexing;
+mod live_photos;
 mod metadata;
 pub mod metadata_sources;
 pub(crate) mod moves;
@@ -212,6 +213,8 @@ pub struct Gallery {
     pub(crate) export_links: std::sync::RwLock<exports::ExportLinks>,
     /// The same as in `image_cache`, for the names of cached files
     pub(crate) raw_edits: std::sync::RwLock<std::collections::HashMap<String, types::RawEdits>>,
+    /// The videos that are clips of Live Photos, with or without their photo
+    pub(crate) live_photo_clips: std::sync::RwLock<std::collections::HashSet<String>>,
     pub(crate) raw_renders: raw_render::RawRenders,
     pub(crate) raw_processor: Option<Arc<raw_render::RawProcessor>>,
     pub(crate) raw_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -277,6 +280,7 @@ impl Gallery {
             folder_settings: Default::default(),
             export_links: Default::default(),
             raw_edits: Default::default(),
+            live_photo_clips: Default::default(),
             raw_renders: Default::default(),
             raw_processor: raw_render::RawProcessor::shared(),
             raw_task: Mutex::new(None),

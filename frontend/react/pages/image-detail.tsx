@@ -149,6 +149,11 @@ export function ImageDetailPage({
     return () => window.clearInterval(timer);
   }, [isVideo, currentData?.image.path, currentData?.image.video?.state, loadImage]);
 
+  const [playingClipOf, setPlayingClipOf] = useState<string | null>(null);
+  const liveClip = currentData?.image.live_clip?.playback_url ? currentData.image.live_clip : undefined;
+  const playsClip = !!liveClip && playingClipOf === currentData?.image.path;
+  useEffect(() => setPlayingClipOf(null), [currentData?.image.path]);
+
   // The folder this image belongs to, scrolled to this image
   const folderCrumb = Array.isArray(currentData?.breadcrumbs)
     ? currentData.breadcrumbs[currentData.breadcrumbs.length - 1]
@@ -362,7 +367,7 @@ export function ImageDetailPage({
         handleNavigation('prev');
       }
     }
-  }, { disabled: isVideo || isImageZoomed || isPhone });
+  }, { disabled: isVideo || playsClip || isImageZoomed || isPhone });
 
   // Phones: the image follows the finger, so it is clear a swipe navigates
   useSwipeDrag(imageContainerRef, {
@@ -383,7 +388,7 @@ export function ImageDetailPage({
       }
       window.location.href = folderHref;
     },
-    disabled: isVideo || !isPhone || isImageZoomed,
+    disabled: isVideo || playsClip || !isPhone || isImageZoomed,
     resetKey: currentData?.image.path,
   });
 
@@ -416,6 +421,8 @@ export function ImageDetailPage({
 
   const imageDisplay = isVideo ? (
     <VideoDisplay image={currentData.image} onRefresh={() => void loadImage(currentData.image.path)} />
+  ) : playsClip ? (
+    <VideoDisplay image={{ ...currentData.image, video: liveClip }} autoPlay />
   ) : (
     <ImageDisplay
       image={currentData.image}
@@ -466,6 +473,16 @@ export function ImageDetailPage({
       preciseOutlines={astroOutlines}
       onPreciseOutlinesChange={setAstroOutlines}
     />
+  );
+
+  const clipButton = (className: string) => liveClip && (
+    <button
+      type="button"
+      className={className}
+      onClick={() => setPlayingClipOf(playsClip ? null : currentData.image.path)}
+    >
+      {playsClip ? 'Show Photo' : 'Play Live Photo'}
+    </button>
   );
 
   const versionPicker = currentData.image.versions && currentData.image.versions.length > 0 && (
@@ -621,7 +638,7 @@ export function ImageDetailPage({
           expanded={trayExpanded}
           onExpandedChange={setTrayExpanded}
           quickActions={
-            astroSolution && (
+            astroSolution ? (
               <AstroQuickToggle
                 solution={astroSolution}
                 visible={astroVisible}
@@ -631,7 +648,7 @@ export function ImageDetailPage({
                 density={astroDensity}
                 className={`phone-tray-chip${astroVisible ? ' active' : ''}`}
               />
-            )
+            ) : clipButton(`phone-tray-chip${playsClip ? ' active' : ''}`)
           }
           strip={hasStrip ? strip : versionPicker}
         >
@@ -674,6 +691,7 @@ export function ImageDetailPage({
 
           {/* Astro overlay toggles sit right under the image they affect */}
           {astroControls}
+          {liveClip && <div className="live-photo-controls">{clipButton('btn btn-secondary')}</div>}
 
           {/* Thumbnail navigation */}
           <ImageNavigation

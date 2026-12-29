@@ -174,6 +174,7 @@ impl Gallery {
 
         self.new_images.load(&self.cache_storage).await;
         self.collect_raw_edits().await;
+        self.collect_live_photo_clips().await;
         self.load_raw_renders().await;
 
         // Load folder metadata cache from storage
@@ -1712,6 +1713,7 @@ mod tests {
                     transformed: false,
                     jpeg_gain_map: None,
                     animation_ms: None,
+                    live_photo_clip: None,
                     edited: None,
                     raw_edits: None,
                     source_times: None,
@@ -1981,6 +1983,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            live_photo_clip: None,
             edited: None,
             raw_edits: None,
             source_times: None,
@@ -2047,6 +2050,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            live_photo_clip: None,
             edited: None,
             raw_edits: None,
             source_times: None,
@@ -2231,6 +2235,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            live_photo_clip: None,
             edited: None,
             raw_edits: None,
             source_times: None,
@@ -2336,6 +2341,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            live_photo_clip: None,
             edited: None,
             raw_edits: None,
             source_times: None,
@@ -2438,6 +2444,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            live_photo_clip: None,
             edited: None,
             raw_edits: None,
             source_times: None,
@@ -2598,6 +2605,7 @@ Hidden folder
             transformed: false,
             jpeg_gain_map: None,
             animation_ms: None,
+            live_photo_clip: None,
             edited: None,
             raw_edits: None,
             source_times: None,

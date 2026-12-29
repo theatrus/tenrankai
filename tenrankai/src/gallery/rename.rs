@@ -214,8 +214,11 @@ impl Gallery {
         if !entries.contains_key(path) {
             return Err(refused(format!("{path} is gone. Reload the page.")));
         }
+        let live_clip = self.live_clip_of(path).await;
         let belongs = |file: &str| {
-            if is_video {
+            if live_clip.as_deref() == Some(file) {
+                true
+            } else if is_video {
                 file == path
             } else {
                 !tenrankai_video::is_video_path(file)

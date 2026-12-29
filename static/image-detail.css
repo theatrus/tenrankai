@@ -409,13 +409,19 @@ body {
 }
 
 /* Astro overlay toggles: a slim pill row tucked right under the image */
-.astro-controls {
+.astro-controls,
+.live-photo-controls {
     justify-content: center;
     margin-top: 0.35rem;
     gap: var(--spacing-sm);
 }
 
-.astro-controls .btn {
+.live-photo-controls {
+    display: flex;
+}
+
+.astro-controls .btn,
+.live-photo-controls .btn {
     padding: 0.15rem 0.85rem;
     font-size: 0.8rem;
     line-height: 1.5;
