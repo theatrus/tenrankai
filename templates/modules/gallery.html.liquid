@@ -62,9 +62,11 @@
 
             {% if permissions.can_manage_images %}
                 <div id="new-dropdown-mount" style="display: inline-block;"></div>
-                <button id="manage-images-btn" class="btn btn-secondary" title="Edit images">
-                    Edit
-                </button>
+                {% if images.size > 0 %}
+                    <button id="manage-images-btn" class="btn btn-secondary" title="Edit images">
+                        Edit
+                    </button>
+                {% endif %}
             {% endif %}
 
             {% if permissions.owner_access %}
