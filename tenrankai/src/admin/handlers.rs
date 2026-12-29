@@ -1177,6 +1177,7 @@ pub async fn list_site_galleries(
                 search: config.search,
                 show_raw: config.show_raw,
                 edited_view: config.edited_view,
+                link_exports: config.link_exports,
                 video: config.video.clone(),
                 name,
                 url_prefix: config.url_prefix,
@@ -1229,6 +1230,7 @@ pub async fn get_site_gallery(
         search: config.search,
         show_raw: config.show_raw,
         edited_view: config.edited_view,
+        link_exports: config.link_exports,
         video: config.video.clone(),
         name,
         url_prefix: config.url_prefix,
@@ -1472,6 +1474,7 @@ async fn save_gallery_config(
             search: request.search.unwrap_or(existing.search),
             show_raw: request.show_raw.unwrap_or(existing.show_raw),
             edited_view: request.edited_view.unwrap_or(existing.edited_view),
+            link_exports: request.link_exports.unwrap_or(existing.link_exports),
         }
     } else if let Some(proto) = prototype_config {
         // New gallery - use prototype config as template
@@ -1517,6 +1520,7 @@ async fn save_gallery_config(
             search: request.search.unwrap_or(proto.search),
             show_raw: request.show_raw.unwrap_or(proto.show_raw),
             edited_view: request.edited_view.unwrap_or(proto.edited_view),
+            link_exports: request.link_exports.unwrap_or(proto.link_exports),
         }
     } else {
         // New gallery - use hardcoded defaults (no prototype available)
@@ -1567,6 +1571,7 @@ async fn save_gallery_config(
             search: request.search.unwrap_or(false),
             show_raw: request.show_raw.unwrap_or(false),
             edited_view: request.edited_view.unwrap_or(false),
+            link_exports: request.link_exports.unwrap_or(false),
         }
     };
 
@@ -1587,6 +1592,7 @@ async fn save_gallery_config(
         search: stored_config.search,
         show_raw: stored_config.show_raw,
         edited_view: stored_config.edited_view,
+        link_exports: stored_config.link_exports,
         video: stored_config.video.clone(),
         name: name.to_string(),
         url_prefix: request.url_prefix,
@@ -2020,7 +2026,7 @@ pub async fn get_folder_permissions(
     // read_folder_metadata_full returns Option<FolderMetadata>
     let metadata = gallery_obj.read_folder_metadata_full(&folder_path).await;
 
-    let (hide_faces, show_raw, edited_view) = metadata
+    let (hide_faces, show_raw, edited_view, link_exports) = metadata
         .as_ref()
         .map(|meta| {
             let config = &meta.config;
@@ -2028,6 +2034,7 @@ pub async fn get_folder_permissions(
                 config.hide_faces.clone(),
                 config.show_raw,
                 config.edited_view,
+                config.link_exports,
             )
         })
         .unwrap_or_default();
@@ -2115,6 +2122,7 @@ pub async fn get_folder_permissions(
         hide_faces,
         show_raw,
         edited_view,
+        link_exports,
         hidden,
         hidden_images,
         permissions,
@@ -2297,11 +2305,15 @@ pub async fn update_folder_permissions(
     if let Some(on) = request.edited_view {
         file.set_switch("edited_view", on);
     }
+    if let Some(on) = request.link_exports {
+        file.set_switch("link_exports", on);
+    }
     let FolderConfig {
         hidden_images,
         hide_faces,
         show_raw,
         edited_view,
+        link_exports,
         ..
     } = file.config().map_err(AdminError::BadRequest)?;
     gallery_obj.write_folder_file(&folder_path, &file).await?;
@@ -2311,7 +2323,8 @@ pub async fn update_folder_permissions(
         .refresh_folder_cache()
         .await
         .map_err(|e| AdminError::Internal(format!("Failed to refresh folder cache: {}", e)))?;
-    if (before.show_raw, before.edited_view) != (show_raw, edited_view) {
+    let switches = (show_raw, edited_view, link_exports);
+    if (before.show_raw, before.edited_view, before.link_exports) != switches {
         gallery_obj.rescan.notify_one();
     }
 
@@ -2319,6 +2332,7 @@ pub async fn update_folder_permissions(
         hide_faces,
         show_raw,
         edited_view,
+        link_exports,
         hidden: request.hidden,
         hidden_images,
         permissions: request.permissions,

@@ -12,6 +12,7 @@ import { VideoDisplay } from '../components/ImageDetail/VideoDisplay.tsx';
 import { ImageDisplay } from '../components/ImageDetail/ImageDisplay.tsx';
 import { ImageNavigation } from '../components/ImageDetail/ImageNavigation.tsx';
 import { MobileNavigation } from '../components/ImageDetail/MobileNavigation.tsx';
+import { ExportLinks } from '../components/ImageDetail/ExportLinks.tsx';
 import { VersionPicker } from '../components/ImageDetail/VersionPicker.tsx';
 import { ImageMetadata, CameraMetadata, LocationMetadata, AIMetadata } from '../components/ImageDetail/ImageMetadata.tsx';
 import { AstroSkyMap } from '../components/ImageDetail/AstroSkyMap.tsx';
@@ -525,6 +526,8 @@ export function ImageDetailPage({
 
   const details = (
     <>
+      <ExportLinks image={currentData.image} galleryUrl={galleryUrl} />
+
       {!hideMetadata && (
         <div className="metadata-grid">
           <ImageMetadata image={currentData.image} hideMetadata={hideMetadata} permissions={currentData.permissions} />

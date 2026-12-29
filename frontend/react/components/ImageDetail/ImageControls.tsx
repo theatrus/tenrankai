@@ -25,7 +25,7 @@ export function ImageControls({ image, permissions, onEditClick, shareUrl, baseU
   let downloadLabel: string;
   if (canDownloadOriginal) {
     downloadUrl = imageBaseUrl;
-    downloadLabel = 'Download Original';
+    downloadLabel = image.shows_export ? 'Download Edited Version' : 'Download Original';
   } else if (canDownloadLarge) {
     downloadUrl = largeUrl;
     downloadLabel = 'Download Large';
@@ -39,12 +39,21 @@ export function ImageControls({ image, permissions, onEditClick, shareUrl, baseU
 
   const fullShareUrl = shareUrl ? `${baseUrl || window.location.origin}${shareUrl}` : undefined;
 
+  const rawFile = image.shows_export ? image.raw_files?.find(raw => raw.download_url) : undefined;
+  // The name is that of the RAW file, but the download is a picture
+  const downloadName = image.shows_export ? image.name.replace(/\.[^.]+$/, '.jpg') : image.name;
+
   if (canDownloadMedium) {
     return (
       <div className="control-buttons">
-        <a href={downloadUrl} download={image.name} className="btn btn-primary">
+        <a href={downloadUrl} download={downloadName} className="btn btn-primary">
           {downloadLabel}
         </a>
+        {rawFile && (
+          <a href={rawFile.download_url} download className="btn btn-secondary">
+            Download RAW
+          </a>
+        )}
         {fullShareUrl && <ShareButton shareUrl={fullShareUrl} />}
         {showEditButton && (
           <button className="btn btn-secondary" onClick={onEditClick}>

@@ -95,6 +95,12 @@ export interface VideoInfo {
   hdr?: boolean;
 }
 
+export interface LinkedImage {
+  path: string;
+  /** The title of its folder */
+  folder: string;
+}
+
 export interface ImageInfo {
   media_kind?: 'image' | 'video';
   video?: VideoInfo;
@@ -116,6 +122,12 @@ export interface ImageInfo {
   raw_files?: RawFileInfo[];
   versions?: ImageVersion[];
   is_primary: boolean;
+  /** Edited images in other folders that were made from this one */
+  exports?: LinkedImage[];
+  /** The image that this edited one was made from */
+  original?: LinkedImage;
+  /** Whether the pictures are those of an export, not of the file itself */
+  shows_export?: boolean;
 }
 
 export interface NavigationImage {

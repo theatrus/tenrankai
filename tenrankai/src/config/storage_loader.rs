@@ -323,6 +323,7 @@ impl ConfigStorageLoader {
             search: stored.search,
             show_raw: stored.show_raw,
             edited_view: stored.edited_view,
+            link_exports: stored.link_exports,
         })
     }
 

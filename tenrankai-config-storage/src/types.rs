@@ -444,6 +444,10 @@ pub struct StoredGalleryConfig {
     /// Lets people see only the images that someone edited
     #[serde(default)]
     pub edited_view: bool,
+
+    /// Link RAW files with edited images in other folders made from them
+    #[serde(default)]
+    pub link_exports: bool,
 }
 
 /// Image size configuration

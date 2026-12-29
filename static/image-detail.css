@@ -357,6 +357,16 @@ body {
     }
 }
 
+.export-links {
+    margin: var(--spacing-md) 0;
+    text-align: center;
+    color: var(--text-secondary);
+}
+
+.export-links p {
+    margin: 0 0 var(--spacing-xs, 4px);
+}
+
 /* Version Picker - shows other versions of an image */
 .version-picker {
     display: flex;

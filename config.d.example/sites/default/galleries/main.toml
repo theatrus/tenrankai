@@ -71,8 +71,15 @@ max_per_folder = 3
 
 # Let people switch between all photos and the edited ones: those with
 # Lightroom or Camera Raw changes, or saved by a photo editor.
-# A folder can set this and show_raw for itself in its _folder.md.
 # edited_view = true
+
+# Find edited images in other folders that were made from a RAW file, by file
+# name and capture time. The RAW file appears with the edited version, and
+# their pages link to each other.
+# link_exports = true
+
+# A folder can set show_raw, edited_view and link_exports for itself, and for
+# the folders below it, in its _folder.md.
 
 # Optional: let people search the gallery, with a search box on its pages. It
 # finds images by tag, AI keyword, caption, folder title and, with
