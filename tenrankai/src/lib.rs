@@ -49,7 +49,7 @@ pub use template_system::{TemplateCategory, TemplatePath, TemplateType};
 use axum::{
     Router,
     extract::{Path, Query},
-    http::{HeaderValue, Request},
+    http::{HeaderMap, HeaderValue, Request, header::CACHE_CONTROL},
     middleware::{self, Next},
     response::IntoResponse,
 };
@@ -231,6 +231,43 @@ async fn server_header_middleware(
     }
 
     response
+}
+
+async fn signed_in_cache_middleware(
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> impl IntoResponse {
+    let signed_in =
+        api::get_scoped_cookie_value(request.headers(), login::AuthScope::Session).is_some();
+    let mut response = next.run(request).await;
+    if signed_in {
+        keep_out_of_shared_caches(response.headers_mut());
+    }
+    response
+}
+
+fn keep_out_of_shared_caches(headers: &mut HeaderMap) {
+    let allowed = headers
+        .get(CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("no-cache");
+    let has = |name: &str| {
+        allowed
+            .split(',')
+            .any(|part| part.trim().eq_ignore_ascii_case(name))
+    };
+    if has("private") || has("no-store") {
+        return;
+    }
+    let mut parts = vec!["private"];
+    parts.extend(allowed.split(',').map(str::trim).filter(|part| {
+        !part.is_empty()
+            && !part.eq_ignore_ascii_case("public")
+            && !part.to_ascii_lowercase().starts_with("s-maxage")
+    }));
+    if let Ok(value) = HeaderValue::from_str(&parts.join(", ")) {
+        headers.insert(CACHE_CONTROL, value);
+    }
 }
 
 /// Create an app for testing with a SiteConfig
@@ -1230,6 +1267,7 @@ fn create_router(app_state: AppState, built_site: Arc<site::Site>) -> axum::Rout
     };
 
     router
+        .layer(middleware::from_fn(signed_in_cache_middleware))
         .layer(middleware::from_fn(server_header_middleware))
         .layer(
             TraceLayer::new_for_http()
