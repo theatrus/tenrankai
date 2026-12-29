@@ -371,7 +371,10 @@ impl Gallery {
             let export = export.as_ref().and_then(|export| cache.get(export));
             if let Some(metadata) = cache.get(image_path) {
                 (
-                    Some(export.unwrap_or(metadata).dimensions),
+                    Some(export.map_or_else(
+                        || self.shown_dimensions(image_path, metadata),
+                        |export| export.dimensions,
+                    )),
                     metadata.capture_date,
                     metadata.modification_date,
                     if export.is_some() {
@@ -909,7 +912,10 @@ impl Gallery {
         // Get cached metadata (includes dimensions and file size)
         let cached_metadata = self.get_image_metadata_cached(relative_path).await?;
         let file_size = cached_metadata.file_size;
-        let dimensions = cached_metadata.dimensions;
+        let raw_edits = self.raw_edits_of(relative_path);
+        let dimensions = raw_edits
+            .as_ref()
+            .map_or(cached_metadata.dimensions, |edits| edits.dimensions);
 
         // Extract title and description from user metadata and XMP
         let (title, description) = {
@@ -1199,13 +1205,14 @@ impl Gallery {
             dimensions,
             capture_date,
             is_new,
-            color_profile,
+            color_profile: color_profile.filter(|_| raw_edits.is_none()),
             user_metadata,
             raw_files,
             versions,
             is_primary,
             exports: Vec::new(),
             original: None,
+            approximate_edits: raw_edits.is_some(),
             shows_export: false,
         };
         self.add_export_links(&mut info, relative_path, user, permissions.can_download_raw)

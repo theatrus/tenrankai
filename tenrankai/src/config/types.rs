@@ -257,6 +257,10 @@ pub struct GallerySystemConfig {
     /// from them, and show those in place of the preview inside the RAW file
     #[serde(default)]
     pub link_exports: bool,
+    /// Apply the Camera Raw settings in the XMP file of a RAW file to the
+    /// preview inside it. The result only comes close to what Lightroom shows.
+    #[serde(default)]
+    pub apply_raw_edits: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]

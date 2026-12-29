@@ -19,6 +19,11 @@ describe('ExportLinks', () => {
     expect(screen.getByRole('link', { name: 'the gallery' }).getAttribute('href')).toBe('/gallery/detail/a.CR2');
   });
 
+  it('says that edits are approximate', () => {
+    render(<ExportLinks image={createImageInfo({ approximate_edits: true })} galleryUrl="/gallery" />);
+    expect(screen.getByText(/Colors are approximate/)).toBeTruthy();
+  });
+
   it('keeps the download of the RAW file', () => {
     const image = createImageInfo({
       name: 'a.CR2',

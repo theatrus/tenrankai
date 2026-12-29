@@ -310,6 +310,7 @@ pub async fn handle_add_gallery_command(
         show_raw: false,
         edited_view: false,
         link_exports: false,
+        apply_raw_edits: false,
     };
 
     storage

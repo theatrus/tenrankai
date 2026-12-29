@@ -6,6 +6,7 @@
 //! never the original.
 
 use super::core::parent_folder;
+use super::types::RawEdits;
 use super::{Gallery, GalleryError, grouping};
 use crate::gallery::image_processing::{LoadedImage, OutputFormat};
 use crate::metadata_storage::{FaceBox, FaceCheck, MetadataStorage};
@@ -18,6 +19,7 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tenrankai_faces::{DETECTOR_VERSION, FaceDetector, HideFaces, Region};
+use tenrankai_image::camera_raw::RENDER_VERSION;
 use tokio::runtime::Handle;
 use tracing::{debug, warn};
 
@@ -78,6 +80,7 @@ pub(crate) struct ImageLoader {
     cache: DynStorage,
     metadata: Arc<dyn MetadataStorage>,
     hide_faces: Option<HideFaces>,
+    raw_edits: Option<RawEdits>,
     revision: String,
 }
 
@@ -91,7 +94,12 @@ impl ImageLoader {
         handle: &Handle,
     ) -> Result<(LoadedImage, ChecksUsed), GalleryError> {
         let Some(settings) = &self.hide_faces else {
-            let image = LoadedImage::load_from_storage(&self.source, path, handle)?;
+            let image = match &self.raw_edits {
+                Some(edits) => {
+                    super::raw_preview::load_edited(&self.source, path, &edits.settings, handle)?
+                }
+                None => LoadedImage::load_from_storage(&self.source, path, handle)?,
+            };
             return Ok((image, ChecksUsed(Vec::new())));
         };
         let checks = self.checks(path, handle)?;
@@ -227,6 +235,16 @@ fn faces_revision(settings: Option<&HideFaces>) -> String {
     })
 }
 
+fn image_revision(hide_faces: Option<&HideFaces>, raw_edits: Option<&RawEdits>) -> String {
+    let mut revision = faces_revision(hide_faces);
+    if let Some(edits) = raw_edits {
+        let settings = format!("{RENDER_VERSION} {:?}", edits.settings);
+        revision.push_str("_edits_");
+        revision.push_str(&file_hash(settings.as_bytes()));
+    }
+    revision
+}
+
 fn region(face: &FaceBox) -> Region {
     Region {
         x: face.x,
@@ -254,12 +272,14 @@ impl Gallery {
 
     pub(crate) fn image_loader(&self, path: &str) -> ImageLoader {
         let hide_faces = self.hide_faces_of(path);
+        let raw_edits = self.raw_edits_of(path);
         ImageLoader {
             source: self.source_storage.clone(),
             cache: self.cache_storage.clone(),
             metadata: self.user_metadata_storage.clone(),
-            revision: faces_revision(hide_faces.as_ref()),
+            revision: image_revision(hide_faces.as_ref(), raw_edits.as_ref()),
             hide_faces,
+            raw_edits,
         }
     }
 
@@ -274,7 +294,7 @@ impl Gallery {
         let loader = self.image_loader(path);
         if loader.revision != revision {
             return Err(GalleryError::ProcessingError(
-                "The setting for hiding faces has just changed".to_string(),
+                "The settings of the image have just changed".to_string(),
             ));
         }
         Ok(loader)
@@ -282,8 +302,11 @@ impl Gallery {
 
     /// Part of the name of every cached image, so that files made with other
     /// settings, or before faces were hidden, are never served.
-    pub(crate) fn faces_revision_of(&self, path: &str) -> String {
-        faces_revision(self.hide_faces_of(path).as_ref())
+    pub(crate) fn image_revision_of(&self, path: &str) -> String {
+        image_revision(
+            self.hide_faces_of(path).as_ref(),
+            self.raw_edits_of(path).as_ref(),
+        )
     }
 
     pub(crate) fn faces_revision_in(&self, folder: &str) -> String {

@@ -598,6 +598,7 @@ mod tests {
             show_raw: false,
             edited_view: false,
             link_exports: false,
+            apply_raw_edits: false,
         }
     }
 

@@ -11,7 +11,7 @@ export function ExportLinks({ image, galleryUrl }: ExportLinksProps) {
     <a href={`${galleryUrl}/detail/${path}`}>{folder || 'the gallery'}</a>
   );
   const exports = image.exports ?? [];
-  if (exports.length === 0 && !image.original) {
+  if (exports.length === 0 && !image.original && !image.approximate_edits) {
     return null;
   }
 
@@ -29,6 +29,9 @@ export function ExportLinks({ image, galleryUrl }: ExportLinksProps) {
             </Fragment>
           ))}
         </p>
+      )}
+      {image.approximate_edits && (
+        <p>This is the camera&rsquo;s preview with the edits from Lightroom applied. Colors are approximate.</p>
       )}
       {image.original && <p>Original in {link(image.original)}</p>}
     </div>

@@ -18,6 +18,7 @@ fast_image_resize.workspace = true
 imageproc.workspace = true
 flate2.workspace = true
 rgb.workspace = true
+serde.workspace = true
 roxmltree = "0.21"
 moxcms = "0.8"
 ultrahdr-core = "0.4.1"

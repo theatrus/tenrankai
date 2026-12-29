@@ -279,6 +279,10 @@ pub struct ImageInfo {
     /// The image that this edited one was made from
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original: Option<LinkedImage>,
+    /// Whether the pictures have edits from Lightroom applied to them, which
+    /// only come close to what Lightroom shows
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub approximate_edits: bool,
     /// Whether the pictures are those of the first export
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shows_export: bool,
@@ -348,6 +352,14 @@ pub(crate) struct CacheMetadata {
 /// markdown sidecars. None for a file that isn't there.
 pub(crate) type SourceTimes = [Option<SystemTime>; 4];
 
+/// The Camera Raw settings of a RAW file, from its XMP file
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RawEdits {
+    pub settings: tenrankai_image::camera_raw::CameraRawEdits,
+    /// The size of the image with them
+    pub dimensions: (u32, u32),
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ImageMetadata {
     pub dimensions: (u32, u32),
@@ -370,6 +382,9 @@ pub(crate) struct ImageMetadata {
     /// video, or from before the field existed.
     #[serde(default)]
     pub edited: Option<bool>,
+    /// What can be applied to the preview inside a RAW file
+    #[serde(default)]
+    pub raw_edits: Option<RawEdits>,
     /// The modification times of the image and its sidecars, as the rescan
     /// that read them saw them. None until a rescan has read the image.
     #[serde(default)]
@@ -455,6 +470,9 @@ pub(crate) struct FolderConfig {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_exports: Option<bool>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply_raw_edits: Option<bool>,
 
     #[serde(default)]
     pub permissions: crate::permissions::types::PermissionConfig,

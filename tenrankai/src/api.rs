@@ -2826,6 +2826,7 @@ roles = ["viewer"]
                         jpeg_gain_map: None,
                         animation_ms: None,
                         edited: None,
+                        raw_edits: None,
                         source_times: None,
                     },
                 )
@@ -2907,6 +2908,7 @@ roles = ["viewer"]
                         jpeg_gain_map: None,
                         animation_ms: None,
                         edited: None,
+                        raw_edits: None,
                         source_times: None,
                     },
                 )

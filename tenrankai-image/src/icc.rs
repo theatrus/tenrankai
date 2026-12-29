@@ -48,6 +48,30 @@ const KNOWN_SPACES: [(&str, Colorants); 5] = [
     ),
 ];
 
+/// The same colours in sRGB. None if the profile can't be read.
+pub fn to_srgb(image: &image::RgbImage, icc: &[u8]) -> Option<image::RgbImage> {
+    use moxcms::{ColorProfile, Layout, TransformOptions};
+    let transform = ColorProfile::new_from_slice(icc)
+        .ok()?
+        .create_transform_8bit(
+            Layout::Rgb,
+            &ColorProfile::new_srgb(),
+            Layout::Rgb,
+            TransformOptions::default(),
+        )
+        .ok()?;
+    let mut converted = image::RgbImage::new(image.width(), image.height());
+    let row = image.width() as usize * 3;
+    for (from, to) in image
+        .as_raw()
+        .chunks_exact(row)
+        .zip(converted.chunks_exact_mut(row))
+    {
+        transform.transform(from, to).ok()?;
+    }
+    Some(converted)
+}
+
 fn be_u32(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
 }
