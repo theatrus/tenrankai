@@ -765,10 +765,12 @@ mod tests {
 
     /// A storage in a server that stops at a certain change
     struct Stopping {
-        files: FilesystemStorage,
+        files: Arc<FilesystemStorage>,
         how: Stop,
         changes_left: AtomicUsize,
         stopped: CancellationToken,
+        /// Held by each change until it has ended
+        changing: Arc<tokio::sync::RwLock<()>>,
     }
 
     impl Stopping {
@@ -786,6 +788,25 @@ mod tests {
                 }
             }
         }
+
+        fn stops_while_writing(&self) -> bool {
+            self.how == Stop::KilledWhileWriting && self.changes_left.load(Ordering::SeqCst) == 0
+        }
+
+        /// Nothing stops a thread that writes, so a change that has begun
+        /// comes to an end even if nobody waits for it
+        async fn to_the_end<T: Send + 'static>(
+            &self,
+            change: impl Future<Output = T> + Send + 'static,
+        ) -> T {
+            let changing = self.changing.clone().read_owned().await;
+            tokio::spawn(async move {
+                let _changing = changing;
+                change.await
+            })
+            .await
+            .unwrap()
+        }
     }
 
     #[async_trait]
@@ -794,27 +815,43 @@ mod tests {
             self.files.read(path).await
         }
         async fn write(&self, path: &str, data: Bytes) -> Result<(), StorageError> {
-            if self.how == Stop::KilledWhileWriting && self.changes_left.load(Ordering::SeqCst) == 0
-            {
-                self.files
-                    .write(path, data.slice(..data.len() / 2))
+            let (files, path) = (self.files.clone(), path.to_string());
+            if self.stops_while_writing() {
+                let (files, path, part) =
+                    (files.clone(), path.clone(), data.slice(..data.len() / 2));
+                self.to_the_end(async move { files.write(&path, part).await })
                     .await
                     .unwrap();
             }
             self.change().await;
-            self.files.write(path, data).await
+            self.to_the_end(async move { files.write(&path, data).await })
+                .await
         }
         async fn copy(&self, from: &str, to: &str) -> Result<(), StorageError> {
+            let (files, from, to) = (self.files.clone(), from.to_string(), to.to_string());
+            if self.stops_while_writing() {
+                let (files, from) = (files.clone(), from.clone());
+                let folder = to.rsplit_once('/').map_or("", |(folder, _)| folder);
+                let part = format!("{folder}/{}left", tenrankai_storage::STAGING_PREFIX);
+                self.to_the_end(async move { files.copy(&from, &part).await })
+                    .await
+                    .unwrap();
+            }
             self.change().await;
-            self.files.copy(from, to).await
+            self.to_the_end(async move { files.copy(&from, &to).await })
+                .await
         }
         async fn delete(&self, path: &str) -> Result<(), StorageError> {
             self.change().await;
-            self.files.delete(path).await
+            let (files, path) = (self.files.clone(), path.to_string());
+            self.to_the_end(async move { files.delete(&path).await })
+                .await
         }
         async fn delete_directory(&self, path: &str) -> Result<(), StorageError> {
             self.change().await;
-            self.files.delete_directory(path).await
+            let (files, path) = (self.files.clone(), path.to_string());
+            self.to_the_end(async move { files.delete_directory(&path).await })
+                .await
         }
         async fn exists(&self, path: &str) -> Result<bool, StorageError> {
             self.files.exists(path).await
@@ -841,7 +878,10 @@ mod tests {
             etag: Option<&str>,
         ) -> Result<String, StorageError> {
             self.change().await;
-            self.files.write_if_match(path, data, etag).await
+            let (files, path) = (self.files.clone(), path.to_string());
+            let etag = etag.map(str::to_string);
+            self.to_the_end(async move { files.write_if_match(&path, data, etag.as_deref()).await })
+                .await
         }
         fn storage_type(&self) -> &'static str {
             self.files.storage_type()
@@ -956,12 +996,20 @@ mod tests {
         }
     }
 
+    fn is_part(path: &str) -> bool {
+        path.contains(tenrankai_storage::STAGING_PREFIX)
+    }
+
     /// What must hold at any moment
     fn check_meanwhile(
         files: &BTreeMap<String, Vec<u8>>,
         before: &BTreeMap<String, Vec<u8>>,
         change: Change,
     ) {
+        // Nobody can see these, and they don't save anything
+        let mut files = files.clone();
+        files.retain(|path, _| !is_part(path));
+        let files = &files;
         for (path, content) in files {
             let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
             if content == &before["trip/b.jpg"] {
@@ -1021,14 +1069,15 @@ mod tests {
         );
 
         for how in [Stop::Killed, Stop::KilledWhileWriting, Stop::ShutDown] {
-            let mut finished = 0;
+            let (mut finished, mut left_over) = (0, 0);
             for changes in 0.. {
                 let (source, cache) = fresh();
                 let storage = Arc::new(Stopping {
-                    files: FilesystemStorage::new(source.path()),
+                    files: Arc::new(FilesystemStorage::new(source.path())),
                     how,
                     changes_left: AtomicUsize::new(usize::MAX),
                     stopped: CancellationToken::new(),
+                    changing: Default::default(),
                 });
                 let gallery = open(storage.clone(), source.path(), cache.path()).await;
                 prepare(&gallery).await;
@@ -1051,7 +1100,9 @@ mod tests {
                 }
                 let stopped = storage.stopped.is_cancelled();
                 drop(gallery);
+                let _ = storage.changing.write().await;
                 let files = tree(source.path());
+                left_over += usize::from(files.keys().any(|path| is_part(path)));
                 check_meanwhile(&files, &before, change);
 
                 let gallery = open(
@@ -1083,12 +1134,22 @@ mod tests {
                     "{change:?} {how:?} at {changes}: {:?}",
                     files.keys()
                 );
-                assert!(!files.keys().any(|path| path.contains(RECORDS)));
+                assert!(
+                    !files
+                        .keys()
+                        .any(|path| path.contains(RECORDS) || is_part(path))
+                );
                 if !stopped {
                     break;
                 }
             }
             assert!(finished > 2, "{change:?} {how:?}: {finished}");
+            let copies = !matches!(change, Change::DeleteImages | Change::DeleteDuplicates);
+            match how {
+                Stop::Killed => {}
+                Stop::KilledWhileWriting => assert!(left_over > 0 || !copies, "{change:?}"),
+                Stop::ShutDown => assert_eq!(left_over, 0, "{change:?}"),
+            }
         }
     }
 

@@ -4,6 +4,7 @@ use crate::metadata_storage::{WordMatch, has_word, normalize_text};
 use pulldown_cmark::{Parser, html};
 use std::path::Path as StdPath;
 use std::time::SystemTime;
+use tenrankai_storage::STAGING_PREFIX;
 use tracing::debug;
 
 /// The folder that holds `path`, or "" for the gallery root.
@@ -901,7 +902,9 @@ impl Gallery {
         relative_path: &str,
         user: Option<&str>,
     ) -> Result<ImageInfo, GalleryError> {
-        if self.leaves_out_video(relative_path) {
+        // A copy that is not complete yet
+        let name = relative_path.rsplit('/').next().unwrap_or_default();
+        if self.leaves_out_video(relative_path) || name.starts_with(STAGING_PREFIX) {
             return Err(GalleryError::NotFound(relative_path.to_string()));
         }
         // Security check - prevent path traversal attacks
