@@ -14,6 +14,9 @@ use tokio::sync::oneshot;
 /// Default chunk size for storage reads (256 KB).
 const DEFAULT_CHUNK_SIZE: u64 = 256 * 1024;
 
+/// How many chunks a reader keeps, so that a large file isn't all in memory.
+const KEPT_CHUNKS: usize = 4;
+
 /// Synchronous wrapper for storage write (for use in spawn_blocking).
 ///
 /// Blocks the current thread until the write completes.
@@ -65,7 +68,7 @@ type PrefetchReceiver = oneshot::Receiver<Result<Bytes, StorageError>>;
 /// This reader uses chunk-based caching with speculative prefetching:
 /// - Chunks are fetched on demand via range reads
 /// - Read-ahead prefetches upcoming chunks
-/// - Cached chunks avoid re-fetching
+/// - The last few chunks are cached to avoid re-fetching
 ///
 /// # Example
 /// ```ignore
@@ -151,25 +154,15 @@ impl SyncStorageReader {
         }
 
         // Check if this chunk is being prefetched
-        if let Some((prefetch_idx, rx)) = self.pending_prefetch.take() {
-            if prefetch_idx == chunk_idx {
-                // Wait for prefetch to complete
-                match self.handle.block_on(rx) {
-                    Ok(result) => {
-                        let data = result?;
-                        self.cache.insert(chunk_idx, data.clone());
-                        // Start prefetch for next chunk
-                        self.start_prefetch(chunk_idx + 1);
-                        return Ok(data);
-                    }
-                    Err(_) => {
-                        // Channel closed, fall through to direct fetch
-                    }
-                }
-            } else {
-                // Different chunk, put the prefetch back
-                self.pending_prefetch = Some((prefetch_idx, rx));
-            }
+        if let Some((prefetch_idx, rx)) = self.pending_prefetch.take()
+            && prefetch_idx == chunk_idx
+            && let Ok(result) = self.handle.block_on(rx)
+        {
+            let data = result?;
+            self.keep(chunk_idx, data.clone());
+            // Start prefetch for next chunk
+            self.start_prefetch(chunk_idx + 1);
+            return Ok(data);
         }
 
         // Fetch chunk directly
@@ -184,12 +177,19 @@ impl SyncStorageReader {
             .handle
             .block_on(async { self.storage.read_range(&self.path, offset, length).await })?;
 
-        self.cache.insert(chunk_idx, data.clone());
+        self.keep(chunk_idx, data.clone());
 
         // Start prefetch for next chunk
         self.start_prefetch(chunk_idx + 1);
 
         Ok(data)
+    }
+
+    fn keep(&mut self, chunk_idx: u64, data: Bytes) {
+        if self.cache.len() >= KEPT_CHUNKS {
+            self.cache.clear();
+        }
+        self.cache.insert(chunk_idx, data);
     }
 
     /// Start prefetching the next chunk asynchronously.
@@ -219,7 +219,7 @@ impl SyncStorageReader {
         let (tx, rx) = oneshot::channel();
 
         // Spawn async prefetch task
-        tokio::spawn(async move {
+        self.handle.spawn(async move {
             let result = storage.read_range(&path, offset, length).await;
             let _ = tx.send(result);
         });
@@ -601,6 +601,28 @@ mod tests {
         .unwrap();
 
         result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_reader_does_not_keep_a_large_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let storage: DynStorage = Arc::new(FilesystemStorage::new(temp_dir.path().to_path_buf()));
+        let data: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+        storage.write("large", data.clone().into()).await.unwrap();
+        let handle = Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let mut reader =
+                SyncStorageReader::open_with_chunk_size(&storage, "large", &handle, 10).unwrap();
+            let mut part = [0; 7];
+            for start in (0..990).step_by(7).chain([500, 3, 980, 4, 501]) {
+                reader.seek(SeekFrom::Start(start as u64)).unwrap();
+                reader.read_exact(&mut part).unwrap();
+                assert_eq!(part, data[start..start + 7]);
+                assert!(reader.cache.len() <= KEPT_CHUNKS);
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

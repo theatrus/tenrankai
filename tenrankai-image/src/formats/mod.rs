@@ -4,6 +4,7 @@ pub mod avif;
 pub mod heif;
 pub mod jpeg;
 pub mod png;
+pub mod tiff;
 pub mod webp;
 
 pub use super::types::OutputFormat;
@@ -23,6 +24,11 @@ pub fn swaps_axes(orientation: Orientation) -> bool {
 }
 
 pub fn decode_oriented(data: &[u8]) -> ImageResult<DynamicImage> {
+    if tiff::is_tiff_format(data) {
+        return tiff::decode(Cursor::new(data))
+            .map(|tiff| tiff.image)
+            .map_err(|e| std::io::Error::other(e).into());
+    }
     let mut decoder = ImageReader::new(Cursor::new(data))
         .with_guessed_format()?
         .into_decoder()?;

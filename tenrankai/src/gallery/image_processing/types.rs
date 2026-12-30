@@ -117,6 +117,9 @@ impl LoadedImage {
         if crate::gallery::raw_preview::is_raw(relative_path) {
             return crate::gallery::raw_preview::load(storage, relative_path, handle);
         }
+        if crate::gallery::tiff::is_tiff(relative_path) {
+            return crate::gallery::tiff::load(storage, relative_path, handle);
+        }
 
         // Use FullFetch strategy since we need the entire image
         let reader = PreloadedReader::open(storage, relative_path, handle)?;
@@ -144,6 +147,11 @@ impl LoadedImage {
         #[cfg(feature = "heif")]
         if tenrankai_image::is_heif_format(data) {
             return Self::load_heif_from_bytes(data, source_path_hint);
+        }
+
+        if tenrankai_image::formats::tiff::is_tiff_format(data) {
+            let tiff = tenrankai_image::formats::tiff::decode(Cursor::new(data))?;
+            return Ok(crate::gallery::tiff::loaded(tiff, source_path_hint));
         }
 
         let cursor = Cursor::new(data);

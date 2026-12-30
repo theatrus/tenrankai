@@ -71,6 +71,7 @@ liquid-core = "0.26"
 image = "0.25"
 fast_image_resize = { version = "6.2", features = ["image"] }
 imageproc = "0.27"
+tiff = "0.11"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 ab_glyph = "0.2"
 resvg = "0.51"

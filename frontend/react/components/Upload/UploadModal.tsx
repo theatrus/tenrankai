@@ -17,7 +17,7 @@ interface UploadModalProps {
 const VIDEO_EXTENSIONS = ['mp4', 'mov', 'm4v', 'webm', 'mkv'];
 const ALLOWED_FILE_TYPES = [
   // Images
-  '.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic', '.heif', '.gif',
+  '.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic', '.heif', '.gif', '.tif', '.tiff',
   // RAW formats
   '.raw', '.cr2', '.cr3', '.nef', '.arw', '.dng', '.orf', '.rw2', '.raf', '.pef',
   // Sidecar files
@@ -26,7 +26,7 @@ const ALLOWED_FILE_TYPES = [
 
 // Primary image extensions that should upload first
 const PRIMARY_EXTENSIONS = new Set([
-  'jpg', 'jpeg', 'png', 'webp', 'avif', 'heic', 'heif', 'gif', ...VIDEO_EXTENSIONS,
+  'jpg', 'jpeg', 'png', 'webp', 'avif', 'heic', 'heif', 'gif', 'tif', 'tiff', ...VIDEO_EXTENSIONS,
 ]);
 
 // Sidecar/RAW extensions that require a primary image
@@ -128,7 +128,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         width: '100%',
         proudlyDisplayPoweredByUppy: false,
         hideProgressAfterFinish: false,
-        note: `Supported: Images (JPEG, PNG, HEIC, AVIF), RAW files, Markdown. Max ${MAX_FILE_SIZE / 1024 / 1024}MB per file.`,
+        note: `Supported: Images (JPEG, PNG, HEIC, AVIF, TIFF), RAW files, Markdown. Max ${MAX_FILE_SIZE / 1024 / 1024}MB per file.`,
       });
     }
 

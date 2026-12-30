@@ -6322,6 +6322,7 @@ dependencies = [
  "roxmltree",
  "tempfile",
  "thiserror 2.0.24",
+ "tiff",
  "tracing",
  "ultrahdr-core",
  "ultrahdr-rs",
